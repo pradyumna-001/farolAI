@@ -18,7 +18,7 @@ from typing import Literal, Self
 from pydantic import PostgresDsn, RedisDsn, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-LOCAL_JWT_SECRET = "local-dev-only-change-me"
+LOCAL_JWT_SECRET = "local-dev-only-jwt-secret-change-me-0123456789"
 
 
 class Settings(BaseSettings):

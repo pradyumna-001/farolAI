@@ -1,0 +1,24 @@
+"""Unit tests must not depend on the developer's environment.
+
+Integration tests set DATABASE_URL/JWT_SECRET for the real-PostgreSQL
+fixture; clearing app settings here keeps default-value assertions
+true regardless of test order or shell environment.
+"""
+
+import pytest
+
+_APP_ENV_VARS = (
+    "APP_ENV",
+    "APP_VERSION",
+    "DATABASE_URL",
+    "MIGRATION_DATABASE_URL",
+    "REDIS_URL",
+    "JWT_SECRET",
+    "JWT_EXPIRES_MINUTES",
+)
+
+
+@pytest.fixture(autouse=True)
+def _clean_app_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in _APP_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
