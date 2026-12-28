@@ -6,13 +6,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import create_app
-from tests.integration.conftest import Database
+from tests.integration.conftest import Database, reset_app_engine
 
 
 @pytest.fixture(scope="module")
 def client(database: Database) -> Iterator[TestClient]:
     # Context manager keeps one event-loop portal for all requests, so
     # pooled asyncpg connections stay bound to a live loop.
+    reset_app_engine()
     with TestClient(create_app()) as test_client:
         yield test_client
 

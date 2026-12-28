@@ -33,6 +33,7 @@ class Database:
     email_a: str
     email_b: str
     admin_password: str
+    webhook_secret: str
 
 
 def _dsn(user: str, password: str, socket_dir: Path) -> str:
@@ -69,6 +70,8 @@ def database(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Database]:
     os.environ["DATABASE_URL"] = app_url
     os.environ["MIGRATION_DATABASE_URL"] = owner_url
     os.environ["JWT_SECRET"] = secrets.token_urlsafe(48)
+    webhook_secret = secrets.token_urlsafe(48)
+    os.environ["WHATSAPP_WEBHOOK_SECRET"] = webhook_secret
 
     from app.core.config import get_settings
     from app.core.security import hash_password
@@ -116,6 +119,7 @@ def database(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Database]:
         email_a=emails["a"],
         email_b=emails["b"],
         admin_password=admin_password,
+        webhook_secret=webhook_secret,
     )
 
     asyncio.run(get_engine().dispose())
@@ -123,3 +127,16 @@ def database(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Database]:
     get_engine.cache_clear()
     get_sessionmaker.cache_clear()
     server.cleanup()
+
+
+def reset_app_engine() -> None:
+    """Drop the cached engine/sessionmaker between TestClient portals.
+
+    Each TestClient context manager runs its own event loop; pooled
+    asyncpg connections are bound to the loop that created them, so a
+    second client must start from a fresh engine.
+    """
+    from app.db.session import get_engine, get_sessionmaker
+
+    get_engine.cache_clear()
+    get_sessionmaker.cache_clear()
