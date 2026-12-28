@@ -39,7 +39,12 @@ _INTENT_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "furto",
             "guincho",
             "vidro quebrado",
+            "vidro",
             "colisao",
+            "pane",
+            "incendio",
+            "furtaram",
+            "quebraram",
         ),
     ),
     (

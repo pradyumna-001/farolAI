@@ -12,16 +12,29 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_admin
+from app.api.routes.webhooks import get_channel
 from app.core.security import AdminContext
-from app.db.models import Client, Conversation, LlmCall, Message, Policy
+from app.db.models import (
+    ChannelInstance,
+    Claim,
+    Client,
+    Conversation,
+    LlmCall,
+    Message,
+    Policy,
+)
 from app.db.session import tenant_session
+from app.graph.claims import run_claim_turn
+from app.schemas.claims import ClaimRead, RelayRequest
 from app.schemas.clients import ClientCreate, ClientRead, ClientUpdate
 from app.schemas.conversations import ConversationRead, LlmCostRead
 from app.schemas.policies import PolicyCreate, PolicyRead, PolicyUpdate
+from app.services.channels import ChannelError, WhatsAppChannel
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -285,3 +298,132 @@ async def conversation_llm_cost(conversation_id: uuid.UUID, admin: Admin) -> Llm
         completion_tokens=int(row[2]),
         cost_cents=row[3],
     )
+
+
+async def _get_claim(session: AsyncSession, tenant_id: uuid.UUID, claim_id: uuid.UUID) -> Claim:
+    claim = await session.scalar(
+        select(Claim).where(Claim.id == claim_id, Claim.tenant_id == tenant_id)
+    )
+    if claim is None:
+        raise _not_found("claim")
+    return claim
+
+
+@router.get("/claims", response_model=list[ClaimRead])
+async def list_claims(
+    admin: Admin,
+    limit: Limit = 50,
+    offset: Offset = 0,
+    stage_filter: str | None = Query(
+        default=None,
+        alias="stage",
+        pattern="^(collecting|classified|open|escalated|closed)$",
+    ),
+) -> list[Claim]:
+    async with tenant_session(admin.tenant_id) as session:
+        query = (
+            select(Claim)
+            .where(Claim.tenant_id == admin.tenant_id)
+            .order_by(Claim.created_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        if stage_filter is not None:
+            query = query.where(Claim.stage == stage_filter)
+        return list(await session.scalars(query))
+
+
+@router.get("/claims/{claim_id}", response_model=ClaimRead)
+async def get_claim(claim_id: uuid.UUID, admin: Admin) -> Claim:
+    async with tenant_session(admin.tenant_id) as session:
+        return await _get_claim(session, admin.tenant_id, claim_id)
+
+
+async def _send_claim_reply(
+    admin: Admin, claim: Claim, reply_text: str, channel: WhatsAppChannel
+) -> str:
+    """Send a claim reply to the client; return sent/failed/no_conversation."""
+    if claim.conversation_id is None:
+        return "no_conversation"
+    async with tenant_session(admin.tenant_id) as session:
+        conversation = await _get_conversation(session, admin.tenant_id, claim.conversation_id)
+        instance = await session.scalar(
+            select(ChannelInstance)
+            .where(
+                ChannelInstance.tenant_id == admin.tenant_id,
+                ChannelInstance.is_active.is_(True),
+            )
+            .order_by(ChannelInstance.created_at)
+        )
+        contact_id = conversation.contact_id
+        instance_name = instance.instance_name if instance else None
+    if instance_name is None:
+        return "no_conversation"
+    status_value = "sent"
+    provider_message_id: str | None = None
+    try:
+        result = await channel.send_text(instance_name, contact_id, reply_text)
+        provider_message_id = result.provider_message_id
+    except ChannelError:
+        status_value = "failed"
+    async with tenant_session(admin.tenant_id) as session:
+        await session.execute(
+            pg_insert(Message)
+            .values(
+                tenant_id=admin.tenant_id,
+                conversation_id=claim.conversation_id,
+                direction="outbound",
+                kind="text",
+                body=reply_text,
+                provider_message_id=provider_message_id,
+                status=status_value,
+            )
+            .on_conflict_do_nothing(index_elements=["tenant_id", "provider_message_id"])
+        )
+    return status_value
+
+
+@router.post("/claims/{claim_id}/relay", response_model=ClaimRead)
+async def relay_claim_update(
+    claim_id: uuid.UUID,
+    payload: RelayRequest,
+    admin: Admin,
+    channel: Annotated[WhatsAppChannel, Depends(get_channel)],
+) -> Claim:
+    """Relay a broker update to the client over WhatsApp."""
+    async with tenant_session(admin.tenant_id) as session:
+        claim = await _get_claim(session, admin.tenant_id, claim_id)
+        session.expunge(claim)
+    result = run_claim_turn(
+        {
+            "stage": claim.stage,
+            "protocol": claim.protocol,
+            "action": "relay",
+            "relay_message": payload.message,
+        }
+    )
+    reply = result.get("reply") or payload.message
+    await _send_claim_reply(admin, claim, reply, channel)
+    return claim
+
+
+@router.post("/claims/{claim_id}/close", response_model=ClaimRead)
+async def close_claim(
+    claim_id: uuid.UUID,
+    admin: Admin,
+    channel: Annotated[WhatsAppChannel, Depends(get_channel)],
+) -> Claim:
+    async with tenant_session(admin.tenant_id) as session:
+        claim = await _get_claim(session, admin.tenant_id, claim_id)
+        session.expunge(claim)
+    result = run_claim_turn({"stage": claim.stage, "protocol": claim.protocol, "action": "close"})
+    async with tenant_session(admin.tenant_id) as session:
+        updated = await _get_claim(session, admin.tenant_id, claim_id)
+        updated.stage = "closed"
+        await session.flush()
+        await session.refresh(updated)
+        session.expunge(updated)
+    reply = result.get("reply")
+    if reply:
+        await _send_claim_reply(admin, updated, reply, channel)
+    return updated
