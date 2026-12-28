@@ -22,6 +22,11 @@ from app.db.session import tenant_session
 from app.services.channels import InboundMessage
 from app.services.claims import find_claim, handle_claim_message
 from app.services.llm import LlmClient, LlmError
+from app.services.onboarding import (
+    find_active_session,
+    handle_onboarding,
+    parse_command,
+)
 
 _INTENT_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
@@ -132,6 +137,17 @@ async def orchestrate_reply(
         return None
 
     intent = classify_intent(inbound.body)
+    command = parse_command(inbound.body)
+    if command is not None and intent != "human":
+        await _record_route(conversation, "onboarding")
+        return await handle_onboarding(conversation, inbound, command)
+    if intent != "human":
+        onboarding = await find_active_session(
+            conversation.tenant_id, conversation.id, "onboarding"
+        )
+        if onboarding is not None:
+            await _record_route(conversation, "onboarding")
+            return await handle_onboarding(conversation, inbound, None)
     # An active claim owns the thread: answers to FNOL questions are
     # claim turns, not new intents. A human request still wins.
     if intent != "human":
