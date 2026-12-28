@@ -9,8 +9,8 @@ from app.core.config import Settings
 def test_settings_defaults() -> None:
     settings = Settings(_env_file=None)
     assert settings.app_env == "local"
-    # No driver installed yet: plain scheme until the tenancy slice.
-    assert str(settings.database_url).startswith("postgresql://")
+    # Tenancy slice: asyncpg driver, application role subject to RLS.
+    assert str(settings.database_url).startswith("postgresql+asyncpg://farolai_app:")
     assert str(settings.redis_url).startswith("redis://")
 
 
@@ -59,7 +59,7 @@ def test_typo_key_in_real_env_file_breaks_startup(tmp_path: Path) -> None:
     # A real .env file on disk, not kwargs: extra="forbid" must catch the
     # typo'd key when the file is actually read at startup.
     env_file = tmp_path / ".env"
-    env_file.write_text("APP_ENV=test\nDATABSE_URL=postgresql://x/y\n")
+    env_file.write_text("APP_ENV=test\nDATABSE_URL=postgresql+asyncpg://x/y\n")
     with pytest.raises(ValidationError, match="databse_url"):
         Settings(_env_file=env_file)
 
@@ -97,3 +97,19 @@ def test_create_app_with_invalid_env_raises(
             create_app()
     finally:
         get_settings.cache_clear()
+
+
+def test_local_jwt_secret_rejected_in_production(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_ENV", "production")
+    with pytest.raises(ValidationError, match="JWT_SECRET"):
+        Settings(_env_file=None)
+
+
+def test_strong_jwt_secret_accepted_in_production(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("JWT_SECRET", "x" * 48)
+    assert Settings(_env_file=None).app_env == "production"

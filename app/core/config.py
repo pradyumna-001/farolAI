@@ -5,13 +5,20 @@ URLs are typed DSNs and ``app_env`` is a closed set, so a malformed
 construction instead of surfacing later as a connection failure.
 ``extra="forbid"`` makes a typo'd key in ``.env`` fail startup too;
 unrelated OS environment variables are not read and do not trigger it.
+
+Two database roles (ADR-001): the application connects as ``farolai_app``
+(no ``BYPASSRLS``, owns no tenant tables) via ``DATABASE_URL``; migrations
+run as the table owner via ``MIGRATION_DATABASE_URL``. The API process
+never needs the migration DSN.
 """
 
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import PostgresDsn, RedisDsn
+from pydantic import PostgresDsn, RedisDsn, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+LOCAL_JWT_SECRET = "local-dev-only-change-me"
 
 
 class Settings(BaseSettings):
@@ -19,12 +26,33 @@ class Settings(BaseSettings):
 
     app_env: Literal["local", "test", "staging", "production"] = "local"
     app_version: str = "0.1.0"
-    # Plain postgresql:// until the tenancy slice installs a driver;
-    # the driver scheme (e.g. postgresql+asyncpg://) lands with it.
+    # Application role: farolai_app, subject to row-level security.
     database_url: PostgresDsn = PostgresDsn(
-        "postgresql://farolai:farolai@localhost:5432/farolai"
+        "postgresql+asyncpg://farolai_app:farolai_app@localhost:5432/farolai"
     )
+    # Owner role, used only by Alembic migrations. Falls back to
+    # database_url when unset (single-role local setups); real
+    # deployments must set it so the app role never owns tenant tables.
+    migration_database_url: PostgresDsn | None = None
     redis_url: RedisDsn = RedisDsn("redis://localhost:6379/0")
+    jwt_secret: str = LOCAL_JWT_SECRET
+    jwt_expires_minutes: int = 60
+
+    @model_validator(mode="after")
+    def _reject_local_secret_outside_local(self) -> Self:
+        if self.app_env in ("staging", "production") and (
+            self.jwt_secret == LOCAL_JWT_SECRET or len(self.jwt_secret) < 32
+        ):
+            raise ValueError(
+                "JWT_SECRET must be set to a random value of at least "
+                "32 characters in staging/production"
+            )
+        return self
+
+    @property
+    def effective_migration_url(self) -> str:
+        url = self.migration_database_url or self.database_url
+        return str(url)
 
 
 @lru_cache

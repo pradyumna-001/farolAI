@@ -11,13 +11,24 @@ services:
       - "8000:8000"
     environment:
       APP_ENV: local
-      # Plain postgresql:// until the tenancy slice installs a driver.
-      DATABASE_URL: postgresql://farolai:farolai@db:5432/farolai
+      # Application role: created by the migration, subject to RLS.
+      DATABASE_URL: postgresql+asyncpg://farolai_app:farolai_app@db:5432/farolai
       REDIS_URL: redis://redis:6379/0
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
+        condition: service_healthy
+
+  # One-shot: migrations run as the table owner, never as the app role.
+  migrate:
+    build: .
+    command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]
+    environment:
+      APP_ENV: local
+      MIGRATION_DATABASE_URL: postgresql+asyncpg://farolai:farolai@db:5432/farolai
+    depends_on:
+      db:
         condition: service_healthy
 
   db:
