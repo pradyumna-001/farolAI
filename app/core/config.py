@@ -50,6 +50,11 @@ class Settings(BaseSettings):
     llm_model: str = ""
     llm_input_cost_per_1k_cents: str = "0"
     llm_output_cost_per_1k_cents: str = "0"
+    # NFS-e provider (Focus NFe). Sandbox by default; empty token means
+    # invoice issuance fails visibly instead of pretending to issue.
+    focus_nfe_base_url: str = "https://homologacao.focusnfe.com.br"
+    focus_nfe_token: str = ""
+    invoice_taker_document: str = ""
 
     @model_validator(mode="after")
     def _reject_local_secret_outside_local(self) -> Self:

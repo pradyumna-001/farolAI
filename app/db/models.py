@@ -474,3 +474,26 @@ class Commission(TimestampMixin, Base):
     commission_cents: Mapped[int] = mapped_column(Integer, nullable=False)
     source: Mapped[str] = mapped_column(String(40), server_default="csv", nullable=False)
     external_id: Mapped[str] = mapped_column(String(200), nullable=False)
+
+
+class Invoice(TimestampMixin, Base):
+    """An NFS-e issued for one insurer/competence consolidation."""
+
+    __tablename__ = "invoices"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_invoices_tenant_id"),
+        UniqueConstraint("tenant_id", "insurer", "competence", name="uq_invoices_period"),
+        CheckConstraint("status IN ('issued', 'failed', 'cancelled')", name="ck_invoices_status"),
+        CheckConstraint("amount_cents >= 0", name="ck_invoices_amount_cents"),
+        Index("ix_invoices_tenant_id", "tenant_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    insurer: Mapped[str] = mapped_column(String(200), nullable=False)
+    competence: Mapped[str] = mapped_column(String(7), nullable=False)
+    amount_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), server_default="issued", nullable=False)
+    provider: Mapped[str] = mapped_column(String(40), server_default="focus_nfe", nullable=False)
+    provider_invoice_id: Mapped[str | None] = mapped_column(String(120))
+    detail: Mapped[str | None] = mapped_column(Text)

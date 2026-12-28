@@ -10,7 +10,7 @@ another tenant is indistinguishable from a missing row: 404.
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
@@ -23,7 +23,9 @@ from app.db.models import (
     ChannelInstance,
     Claim,
     Client,
+    Commission,
     Conversation,
+    Invoice,
     LlmCall,
     Message,
     Policy,
@@ -33,8 +35,15 @@ from app.graph.claims import run_claim_turn
 from app.schemas.claims import ClaimRead, RelayRequest
 from app.schemas.clients import ClientCreate, ClientRead, ClientUpdate
 from app.schemas.conversations import ConversationRead, LlmCostRead
+from app.schemas.invoices import InvoiceCreate, InvoiceRead
 from app.schemas.policies import PolicyCreate, PolicyRead, PolicyUpdate
 from app.services.channels import ChannelError, WhatsAppChannel
+from app.services.commissions import import_commissions_csv
+from app.services.invoicing import (
+    FocusNfeProvider,
+    InvoiceError,
+    InvoiceProvider,
+)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -429,3 +438,141 @@ async def close_claim(
     if reply:
         await _send_claim_reply(admin, updated, reply, channel)
     return updated
+
+
+def get_invoice_provider() -> InvoiceProvider:
+    return FocusNfeProvider()
+
+
+@router.post("/commissions/import")
+async def import_commissions(
+    request: Request, admin: Admin, insurer: str | None = None
+) -> dict[str, object]:
+    """Import an insurer commission statement CSV (raw request body)."""
+    content = (await request.body()).decode("utf-8-sig", errors="replace")
+    if not content.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="empty CSV body",
+        )
+    report = await import_commissions_csv(admin.tenant_id, content, insurer)
+    return {
+        "imported": report.imported,
+        "duplicates": report.duplicates,
+        "errors": [{"line": error.line, "message": error.message} for error in report.errors],
+    }
+
+
+@router.get("/commissions/summary")
+async def commissions_summary(
+    admin: Admin, competence: str = Query(pattern=r"^\d{4}-\d{2}$")
+) -> dict[str, object]:
+    async with tenant_session(admin.tenant_id) as session:
+        rows = (
+            await session.execute(
+                select(
+                    Commission.insurer,
+                    func.count(Commission.id),
+                    func.coalesce(func.sum(Commission.premium_cents), 0),
+                    func.coalesce(func.sum(Commission.commission_cents), 0),
+                )
+                .where(
+                    Commission.tenant_id == admin.tenant_id,
+                    Commission.competence == competence,
+                )
+                .group_by(Commission.insurer)
+                .order_by(Commission.insurer)
+            )
+        ).all()
+    insurers = [
+        {
+            "insurer": row[0],
+            "rows": int(row[1]),
+            "premium_cents": int(row[2]),
+            "commission_cents": int(row[3]),
+        }
+        for row in rows
+    ]
+    return {
+        "competence": competence,
+        "insurers": insurers,
+        "total_commission_cents": sum(int(row[3]) for row in rows),
+    }
+
+
+@router.post("/invoices", response_model=InvoiceRead, status_code=201)
+async def issue_invoice(
+    payload: InvoiceCreate,
+    admin: Admin,
+    provider: Annotated[InvoiceProvider, Depends(get_invoice_provider)],
+) -> Invoice:
+    """Consolidate one insurer/competence and issue the NFS-e."""
+    async with tenant_session(admin.tenant_id) as session:
+        amount = (
+            await session.execute(
+                select(func.coalesce(func.sum(Commission.commission_cents), 0)).where(
+                    Commission.tenant_id == admin.tenant_id,
+                    Commission.insurer == payload.insurer,
+                    Commission.competence == payload.competence,
+                )
+            )
+        ).scalar_one()
+        if int(amount) <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="no commissions for this insurer/competence",
+            )
+        invoice = Invoice(
+            id=uuid.uuid4(),
+            tenant_id=admin.tenant_id,
+            insurer=payload.insurer,
+            competence=payload.competence,
+            amount_cents=int(amount),
+            status="failed",
+        )
+        session.add(invoice)
+        try:
+            await session.flush()
+        except IntegrityError:
+            raise _conflict("invoice already exists for this insurer/competence") from None
+        session.expunge(invoice)
+
+    try:
+        result = await provider.issue(
+            insurer=payload.insurer,
+            competence=payload.competence,
+            amount_cents=int(amount),
+        )
+        new_status, provider_id, detail = (
+            "issued",
+            result.provider_invoice_id,
+            result.detail,
+        )
+    except InvoiceError as exc:
+        new_status, provider_id, detail = "failed", None, str(exc)
+
+    async with tenant_session(admin.tenant_id) as session:
+        updated = await session.scalar(
+            select(Invoice).where(Invoice.id == invoice.id, Invoice.tenant_id == admin.tenant_id)
+        )
+        assert updated is not None
+        updated.status = new_status
+        updated.provider_invoice_id = provider_id
+        updated.detail = detail
+        await session.flush()
+        await session.refresh(updated)
+        session.expunge(updated)
+        return updated
+
+
+@router.get("/invoices", response_model=list[InvoiceRead])
+async def list_invoices(admin: Admin, limit: Limit = 50) -> list[Invoice]:
+    async with tenant_session(admin.tenant_id) as session:
+        return list(
+            await session.scalars(
+                select(Invoice)
+                .where(Invoice.tenant_id == admin.tenant_id)
+                .order_by(Invoice.created_at.desc())
+                .limit(limit)
+            )
+        )

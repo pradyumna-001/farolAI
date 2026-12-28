@@ -71,6 +71,7 @@ def test_migrations_from_scratch_force_rls_and_safe_app_role(
                     "commissions",
                     "conversations",
                     "flow_sessions",
+                    "invoices",
                     "llm_calls",
                     "messages",
                     "policies",
