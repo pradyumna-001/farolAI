@@ -47,10 +47,11 @@ class Tenant(TimestampMixin, Base):
     """A brokerage. The tenant boundary for all other tables."""
 
     __tablename__ = "tenants"
+    __table_args__ = (UniqueConstraint("slug", name="uq_tenants_slug"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
-    slug: Mapped[str] = mapped_column(String(80), unique=True, nullable=False)
+    slug: Mapped[str] = mapped_column(String(80), nullable=False)
 
 
 class AdminUser(TimestampMixin, Base):
@@ -63,6 +64,7 @@ class AdminUser(TimestampMixin, Base):
 
     __tablename__ = "admin_users"
     __table_args__ = (
+        UniqueConstraint("email", name="uq_admin_users_email"),
         UniqueConstraint("tenant_id", "id", name="uq_admin_users_tenant_id"),
         Index("ix_admin_users_tenant_id", "tenant_id"),
     )
@@ -73,7 +75,7 @@ class AdminUser(TimestampMixin, Base):
         ForeignKey("tenants.id", ondelete="CASCADE"),
         nullable=False,
     )
-    email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
+    email: Mapped[str] = mapped_column(String(320), nullable=False)
     password_hash: Mapped[str] = mapped_column(Text, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, server_default="true", nullable=False)
 
