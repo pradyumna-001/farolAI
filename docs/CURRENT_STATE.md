@@ -1,6 +1,6 @@
 # Current state
 
-Foundation (F0) + tenancy (F1) + channel/orchestrator (F2) + claims (F3) + onboarding/renewal (F4/F5) slices. What exists today, verified by
+Foundation (F0) + tenancy (F1) + channel/orchestrator (F2) + claims (F3) + onboarding/renewal (F4/F5) + commissions (F6) slices. What exists today, verified by
 tests:
 
 - `app/` package: `agents/`, `api/routes/`, `core/`, `db/`, `graph/`,
@@ -93,5 +93,12 @@ tests:
   declined -> declined). Simulated-clock integration proof included;
   real-WhatsApp delivery still owed (no chip).
 
-What does not exist yet (next slices, in order): commissioning,
-client memory.
+- Commissions (ADR-003): CSV statement import first (tolerant parser:
+  PT/EN headers, semicolon/comma, decimal commas; per-row errors;
+  idempotent re-import), consolidation per insurer/competence in exact
+  cents, NFS-e issuance through a provider interface (Focus NFe
+  adapter, sandbox default, token from env; failures recorded, never
+  faked). No insurer credentials are stored. Real portal CSV and real
+  Focus sandbox issuance are still owed (no test portal access).
+
+What does not exist yet (next slices, in order): client memory.

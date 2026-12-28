@@ -20,6 +20,7 @@ See [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) for what exists today and
 Architecture decisions:
 - [ADR-001: Multi-tenant with row-level security](docs/adrs/ADR-001-multi-tenant-rls.md)
 - [ADR-002: WhatsApp channel behind an interface](docs/adrs/ADR-002-whatsapp-channel-interface.md)
+- [ADR-003: Commission source — CSV import first](docs/adrs/ADR-003-commission-source.md)
 
 ## Run locally
 
