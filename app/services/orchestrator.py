@@ -27,6 +27,7 @@ from app.services.onboarding import (
     handle_onboarding,
     parse_command,
 )
+from app.services.renewal import handle_renewal_reply
 
 _INTENT_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
@@ -165,23 +166,12 @@ async def orchestrate_reply(
                     "Se for um novo sinistro, me conte o que aconteceu."
                 )
             return await handle_claim_message(conversation, inbound)
-    async with tenant_session(conversation.tenant_id) as session:
-        values: dict[str, str] = {"intent": intent}
-        if intent == "human":
-            values["status"] = "human"
-        await session.execute(
-            update(Conversation).where(Conversation.id == conversation.id).values(**values)
-        )
-        session.add(
-            Message(
-                tenant_id=conversation.tenant_id,
-                conversation_id=conversation.id,
-                direction="system",
-                kind="route",
-                body=f"route:{intent}",
-                status="recorded",
-            )
-        )
+    if intent != "human":
+        renewal_reply = await handle_renewal_reply(conversation, inbound)
+        if renewal_reply is not None:
+            await _record_route(conversation, "renewal")
+            return renewal_reply
+    await _record_route(conversation, intent)
 
     if intent == "unknown" and llm is not None and inbound.body:
         try:
