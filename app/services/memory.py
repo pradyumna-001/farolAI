@@ -90,8 +90,8 @@ def embed_text(text: str) -> list[float]:
 
 def extract_facts(body: str | None) -> list[tuple[str, str]]:
     """(kind, fact) pairs stated explicitly in one message."""
-    if not body:
-        return []
+    if not body or "?" in body:
+        return []  # questions state nothing; never extract them as facts
     facts: list[tuple[str, str]] = []
     for kind, pattern in _EXTRACTION_PATTERNS:
         match = pattern.search(body)
