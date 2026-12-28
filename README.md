@@ -31,7 +31,14 @@ docker compose up --build
 curl http://localhost:8000/health
 ```
 
-Configuration is environment-based; see `.env.example`.
+Configuration is environment-based; see `.env.example`. The app's `.env`
+holds only application keys: settings load with `extra="forbid"`, so an
+unknown key (a typo, or a Compose-only variable such as
+`POSTGRES_PASSWORD`) fails startup instead of being silently ignored.
+Keep Compose variables in your shell environment or a separate file
+passed explicitly (`docker compose --env-file .env.compose up`) — never
+in the app's `.env`, even though Compose also reads a file named `.env`
+for interpolation.
 
 ## Develop
 
