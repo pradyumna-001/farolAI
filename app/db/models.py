@@ -371,3 +371,59 @@ class FlowSession(TimestampMixin, Base):
     stage: Mapped[str] = mapped_column(String(40), server_default="collecting", nullable=False)
     data: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}", nullable=False)
     status: Mapped[str] = mapped_column(String(20), server_default="active", nullable=False)
+
+
+class RenewalOutreach(TimestampMixin, Base):
+    """One proactive renewal touch in the 60/30-day cadence.
+
+    Unique per (tenant, policy, cadence, policy end date) so rerunning
+    the worker never double-messages a client for the same renewal.
+    """
+
+    __tablename__ = "renewal_outreach"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_renewal_outreach_tenant_id"),
+        UniqueConstraint(
+            "tenant_id",
+            "policy_id",
+            "cadence_days",
+            "policy_ends_on",
+            name="uq_renewal_outreach_once",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "policy_id"],
+            ["policies.tenant_id", "policies.id"],
+            ondelete="CASCADE",
+            name="fk_renewal_policy_same_tenant",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "client_id"],
+            ["clients.tenant_id", "clients.id"],
+            ondelete="CASCADE",
+            name="fk_renewal_client_same_tenant",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "conversation_id"],
+            ["conversations.tenant_id", "conversations.id"],
+            ondelete="SET NULL (conversation_id)",
+            name="fk_renewal_conversation_same_tenant",
+        ),
+        CheckConstraint("cadence_days IN (60, 30)", name="ck_renewal_cadence_days"),
+        CheckConstraint(
+            "status IN ('sent', 'failed', 'qualified', 'declined')",
+            name="ck_renewal_status",
+        ),
+        Index("ix_renewal_tenant_id", "tenant_id"),
+        Index("ix_renewal_tenant_status", "tenant_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    policy_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    client_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    cadence_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    policy_ends_on: Mapped[date] = mapped_column(Date, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), server_default="sent", nullable=False)
+    detail: Mapped[str | None] = mapped_column(Text)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

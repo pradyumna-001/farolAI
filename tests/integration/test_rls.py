@@ -73,6 +73,7 @@ def test_migrations_from_scratch_force_rls_and_safe_app_role(
                     "llm_calls",
                     "messages",
                     "policies",
+                    "renewal_outreach",
                     "tenants",
                 ]
                 role = (
