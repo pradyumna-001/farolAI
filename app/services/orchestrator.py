@@ -22,6 +22,12 @@ from app.db.session import tenant_session
 from app.services.channels import InboundMessage
 from app.services.claims import find_claim, handle_claim_message
 from app.services.llm import LlmClient, LlmError
+from app.services.memory import (
+    embed_text,
+    extract_and_remember,
+    facts_prompt_block,
+    retrieve_facts,
+)
 from app.services.onboarding import (
     find_active_session,
     handle_onboarding,
@@ -137,6 +143,8 @@ async def orchestrate_reply(
     if conversation.status != "bot":
         return None
 
+    # Memory V1: learn explicit facts from known clients every turn.
+    await extract_and_remember(conversation, inbound.body)
     intent = classify_intent(inbound.body)
     command = parse_command(inbound.body)
     if command is not None and intent != "human":
@@ -173,16 +181,31 @@ async def orchestrate_reply(
             return renewal_reply
     await _record_route(conversation, intent)
 
-    if intent == "unknown" and llm is not None and inbound.body:
-        try:
-            result = await llm.chat(
-                tenant_id=conversation.tenant_id,
-                conversation_id=conversation.id,
-                purpose="orchestrator_unknown_intent",
-                system=_LLM_SYSTEM,
-                user=inbound.body,
+    if intent == "unknown" and inbound.body:
+        facts = []
+        if conversation.client_id is not None:
+            facts = await retrieve_facts(
+                conversation.tenant_id, conversation.client_id, inbound.body
             )
-            return result.text
-        except LlmError:
-            return _REPLIES["unknown"]
+        if llm is not None:
+            try:
+                result = await llm.chat(
+                    tenant_id=conversation.tenant_id,
+                    conversation_id=conversation.id,
+                    purpose="orchestrator_unknown_intent",
+                    system=_LLM_SYSTEM + facts_prompt_block(facts),
+                    user=inbound.body,
+                )
+                return result.text
+            except LlmError:
+                return _REPLIES["unknown"]
+        if facts:
+            query_embedding = embed_text(inbound.body)
+            top = facts[0]
+            similarity = sum(
+                a * b for a, b in zip(query_embedding, top.embedding or [], strict=False)
+            )
+            if similarity > 0.15:
+                return f"Pelo que tenho registrado: {top.fact}."
+        return _REPLIES["unknown"]
     return _REPLIES[intent]

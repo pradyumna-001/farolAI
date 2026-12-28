@@ -23,6 +23,7 @@ from app.db.models import (
     ChannelInstance,
     Claim,
     Client,
+    ClientFact,
     Commission,
     Conversation,
     Invoice,
@@ -35,6 +36,7 @@ from app.graph.claims import run_claim_turn
 from app.schemas.claims import ClaimRead, RelayRequest
 from app.schemas.clients import ClientCreate, ClientRead, ClientUpdate
 from app.schemas.conversations import ConversationRead, LlmCostRead
+from app.schemas.facts import FactCreate, FactRead
 from app.schemas.invoices import InvoiceCreate, InvoiceRead
 from app.schemas.policies import PolicyCreate, PolicyRead, PolicyUpdate
 from app.services.channels import ChannelError, WhatsAppChannel
@@ -44,6 +46,7 @@ from app.services.invoicing import (
     InvoiceError,
     InvoiceProvider,
 )
+from app.services.memory import remember_fact
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -576,3 +579,56 @@ async def list_invoices(admin: Admin, limit: Limit = 50) -> list[Invoice]:
                 .limit(limit)
             )
         )
+
+
+@router.get("/clients/{client_id}/facts", response_model=list[FactRead])
+async def list_client_facts(client_id: uuid.UUID, admin: Admin) -> list[ClientFact]:
+    async with tenant_session(admin.tenant_id) as session:
+        await _get_client(session, admin.tenant_id, client_id)
+        return list(
+            await session.scalars(
+                select(ClientFact)
+                .where(
+                    ClientFact.tenant_id == admin.tenant_id,
+                    ClientFact.client_id == client_id,
+                )
+                .order_by(ClientFact.created_at.desc())
+            )
+        )
+
+
+@router.post("/clients/{client_id}/facts", response_model=FactRead, status_code=201)
+async def create_client_fact(client_id: uuid.UUID, payload: FactCreate, admin: Admin) -> ClientFact:
+    async with tenant_session(admin.tenant_id) as session:
+        await _get_client(session, admin.tenant_id, client_id)
+    await remember_fact(
+        admin.tenant_id, client_id, None, payload.kind, payload.fact, source="broker"
+    )
+    async with tenant_session(admin.tenant_id) as session:
+        fact = await session.scalar(
+            select(ClientFact).where(
+                ClientFact.tenant_id == admin.tenant_id,
+                ClientFact.client_id == client_id,
+                ClientFact.fact == payload.fact,
+            )
+        )
+        assert fact is not None
+        session.expunge(fact)
+        return fact
+
+
+@router.delete("/clients/{client_id}/facts/{fact_id}", status_code=204)
+async def delete_client_fact(client_id: uuid.UUID, fact_id: uuid.UUID, admin: Admin) -> Response:
+    async with tenant_session(admin.tenant_id) as session:
+        await _get_client(session, admin.tenant_id, client_id)
+        fact = await session.scalar(
+            select(ClientFact).where(
+                ClientFact.id == fact_id,
+                ClientFact.tenant_id == admin.tenant_id,
+                ClientFact.client_id == client_id,
+            )
+        )
+        if fact is None:
+            raise _not_found("fact")
+        await session.delete(fact)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
