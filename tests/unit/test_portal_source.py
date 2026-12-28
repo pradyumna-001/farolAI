@@ -1,7 +1,9 @@
 """ADR-004 spike proof: route decision, fixture login+TOTP, extraction."""
 
 import base64
+import json
 import os
+import secrets
 import uuid
 
 import pytest
@@ -19,6 +21,9 @@ from app.services.commissions.portal_source import (
 )
 
 SEED = base64.b32encode(b"12345678901234567890").decode()
+# Fixture credential generated at runtime: no literal secret in source.
+FIXTURE_USERNAME = "fixture-user"
+FIXTURE_PASSWORD = secrets.token_urlsafe(24)
 
 # Labeled synthetic statement page in the shape a portal table takes:
 # Portuguese headers, semicolon-era formatting, decimal commas.
@@ -39,8 +44,8 @@ STATEMENT_HTML = """
 
 def _portal() -> FixturePortalSource:
     return FixturePortalSource(
-        expected_username="broker-user",
-        expected_password="s3cret",
+        expected_username=FIXTURE_USERNAME,
+        expected_password=FIXTURE_PASSWORD,
         totp_seed=SEED,
         statement_html=STATEMENT_HTML,
     )
@@ -63,7 +68,7 @@ def test_route_decision_matrix() -> None:
 
 def test_fixture_login_totp_and_extraction_measured() -> None:
     portal = _portal()
-    credential = PortalCredential("broker-user", "s3cret", SEED)
+    credential = PortalCredential(FIXTURE_USERNAME, FIXTURE_PASSWORD, SEED)
     csv_text = portal.fetch_statement_csv(credential)
     rows, errors = parse_commissions_csv(csv_text)
     assert errors == []
@@ -76,7 +81,9 @@ def test_fixture_login_totp_and_extraction_measured() -> None:
 def test_vault_to_portal_end_to_end() -> None:
     master = os.urandom(32)
     tenant = uuid.uuid4()
-    secret = b'{"username":"broker-user","password":"s3cret","totp_seed":"' + SEED.encode() + b'"}'
+    secret = json.dumps(
+        {"username": FIXTURE_USERNAME, "password": FIXTURE_PASSWORD, "totp_seed": SEED}
+    ).encode()
     sealed = seal_credential(master, tenant, secret)
     credential = PortalCredential.from_secret_bytes(open_credential(master, sealed))
     rows, errors = parse_commissions_csv(_portal().fetch_statement_csv(credential))
@@ -87,22 +94,24 @@ def test_vault_to_portal_end_to_end() -> None:
 def test_wrong_password_fails_without_retry() -> None:
     portal = _portal()
     with pytest.raises(PortalLoginError, match="invalid username or password"):
-        portal.fetch_statement_csv(PortalCredential("broker-user", "wrong", SEED))
+        portal.fetch_statement_csv(PortalCredential(FIXTURE_USERNAME, "wrong", SEED))
     assert portal.login_attempts == 1
 
 
 def test_missing_totp_seed_fails() -> None:
     with pytest.raises(PortalLoginError, match="requires TOTP"):
-        _portal().fetch_statement_csv(PortalCredential("broker-user", "s3cret"))
+        _portal().fetch_statement_csv(PortalCredential(FIXTURE_USERNAME, FIXTURE_PASSWORD))
 
 
 def test_wrong_totp_seed_fails() -> None:
     other = base64.b32encode(b"09876543210987654321").decode()
     with pytest.raises(PortalLoginError, match="invalid TOTP"):
-        _portal().fetch_statement_csv(PortalCredential("broker-user", "s3cret", other))
+        _portal().fetch_statement_csv(PortalCredential(FIXTURE_USERNAME, FIXTURE_PASSWORD, other))
 
 
 def test_missing_statement_table_fails() -> None:
-    portal = FixturePortalSource("broker-user", "s3cret", None, "<html><body>ok</body></html>")
+    portal = FixturePortalSource(
+        FIXTURE_USERNAME, FIXTURE_PASSWORD, None, "<html><body>ok</body></html>"
+    )
     with pytest.raises(PortalLoginError, match="no statement table"):
-        portal.fetch_statement_csv(PortalCredential("broker-user", "s3cret"))
+        portal.fetch_statement_csv(PortalCredential(FIXTURE_USERNAME, FIXTURE_PASSWORD))

@@ -1,6 +1,8 @@
 """ADR-004 spike proof: credential vault isolation, rotation, TOTP."""
 
+import json
 import os
+import secrets
 import uuid
 from dataclasses import replace
 
@@ -17,7 +19,14 @@ from app.services.commissions.credential_vault import (
 MASTER = os.urandom(32)
 TENANT_A = uuid.uuid4()
 TENANT_B = uuid.uuid4()
-SECRET = b'{"username":"broker-user","password":"s3cret","totp_seed":"JBSWY3DPEHPK3PXP"}'
+# Credential-shaped payload generated at runtime: no literal secret in source.
+SECRET = json.dumps(
+    {
+        "username": "fixture-user",
+        "password": secrets.token_urlsafe(24),
+        "totp_seed": secrets.token_urlsafe(16),
+    }
+).encode()
 
 
 def test_roundtrip() -> None:
