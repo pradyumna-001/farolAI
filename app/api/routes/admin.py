@@ -11,15 +11,16 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_admin
 from app.core.security import AdminContext
-from app.db.models import Client, Policy
+from app.db.models import Client, Conversation, LlmCall, Message, Policy
 from app.db.session import tenant_session
 from app.schemas.clients import ClientCreate, ClientRead, ClientUpdate
+from app.schemas.conversations import ConversationRead, LlmCostRead
 from app.schemas.policies import PolicyCreate, PolicyRead, PolicyUpdate
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -182,3 +183,105 @@ async def delete_policy(policy_id: uuid.UUID, admin: Admin) -> Response:
         policy = await _get_policy(session, admin.tenant_id, policy_id)
         await session.delete(policy)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+async def _get_conversation(
+    session: AsyncSession, tenant_id: uuid.UUID, conversation_id: uuid.UUID
+) -> Conversation:
+    conversation = await session.scalar(
+        select(Conversation).where(
+            Conversation.id == conversation_id,
+            Conversation.tenant_id == tenant_id,
+        )
+    )
+    if conversation is None:
+        raise _not_found("conversation")
+    return conversation
+
+
+@router.get("/conversations", response_model=list[ConversationRead])
+async def list_conversations(
+    admin: Admin,
+    limit: Limit = 50,
+    offset: Offset = 0,
+    status_filter: str | None = Query(default=None, alias="status"),
+) -> list[Conversation]:
+    async with tenant_session(admin.tenant_id) as session:
+        query = (
+            select(Conversation)
+            .where(Conversation.tenant_id == admin.tenant_id)
+            .order_by(Conversation.last_message_at.desc().nulls_last())
+            .limit(limit)
+            .offset(offset)
+        )
+        if status_filter is not None:
+            query = query.where(Conversation.status == status_filter)
+        return list(await session.scalars(query))
+
+
+@router.get("/conversations/{conversation_id}", response_model=ConversationRead)
+async def get_conversation(conversation_id: uuid.UUID, admin: Admin) -> Conversation:
+    async with tenant_session(admin.tenant_id) as session:
+        return await _get_conversation(session, admin.tenant_id, conversation_id)
+
+
+async def _set_conversation_status(
+    conversation_id: uuid.UUID, admin: Admin, new_status: str
+) -> Conversation:
+    async with tenant_session(admin.tenant_id) as session:
+        conversation = await _get_conversation(session, admin.tenant_id, conversation_id)
+        conversation.status = new_status
+        session.add(
+            Message(
+                tenant_id=admin.tenant_id,
+                conversation_id=conversation_id,
+                direction="system",
+                kind="handoff",
+                body=f"status:{new_status}",
+                status="recorded",
+            )
+        )
+        await session.flush()
+        await session.refresh(conversation)
+        return conversation
+
+
+@router.post("/conversations/{conversation_id}/handoff", response_model=ConversationRead)
+async def handoff_conversation(conversation_id: uuid.UUID, admin: Admin) -> Conversation:
+    """A human takes over: the bot stops replying on this thread."""
+    return await _set_conversation_status(conversation_id, admin, "human")
+
+
+@router.post(
+    "/conversations/{conversation_id}/return-to-bot",
+    response_model=ConversationRead,
+)
+async def return_conversation_to_bot(conversation_id: uuid.UUID, admin: Admin) -> Conversation:
+    """Hand the thread back to the orchestrator."""
+    return await _set_conversation_status(conversation_id, admin, "bot")
+
+
+@router.get("/conversations/{conversation_id}/llm-cost", response_model=LlmCostRead)
+async def conversation_llm_cost(conversation_id: uuid.UUID, admin: Admin) -> LlmCostRead:
+    async with tenant_session(admin.tenant_id) as session:
+        await _get_conversation(session, admin.tenant_id, conversation_id)
+        row = (
+            await session.execute(
+                select(
+                    func.count(LlmCall.id),
+                    func.coalesce(func.sum(LlmCall.prompt_tokens), 0),
+                    func.coalesce(func.sum(LlmCall.completion_tokens), 0),
+                    func.coalesce(func.sum(LlmCall.cost_cents), 0),
+                ).where(
+                    LlmCall.tenant_id == admin.tenant_id,
+                    LlmCall.conversation_id == conversation_id,
+                )
+            )
+        ).one()
+    return LlmCostRead(
+        conversation_id=conversation_id,
+        calls=int(row[0]),
+        prompt_tokens=int(row[1]),
+        completion_tokens=int(row[2]),
+        cost_cents=row[3],
+    )
