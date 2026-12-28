@@ -1,6 +1,6 @@
 # Current state
 
-Foundation (F0) + tenancy (F1) + channel/orchestrator (F2) + claims (F3) + onboarding/renewal (F4/F5) + commissions (F6) slices. What exists today, verified by
+Foundation (F0) + tenancy (F1) + channel/orchestrator (F2) + claims (F3) + onboarding/renewal (F4/F5) + commissions (F6) + memory/docs (F7) slices. What exists today, verified by
 tests:
 
 - `app/` package: `agents/`, `api/routes/`, `core/`, `db/`, `graph/`,
@@ -101,4 +101,19 @@ tests:
   faked). No insurer credentials are stored. Real portal CSV and real
   Focus sandbox issuance are still owed (no test portal access).
 
-What does not exist yet (next slices, in order): client memory.
+- Client memory V1: structured per-client facts (`client_facts`,
+  RLS-protected, pgvector `vector(384)` embedding column) extracted
+  deterministically from conversation turns or added by the broker,
+  retrieved by cosine distance into agent replies (LLM prompt block,
+  or a direct recorded-fact answer without an LLM). V1 embedding is a
+  local hashed bag-of-words — lexical, not semantic; a provider
+  embedding can replace the generator without schema change. Labeled
+  retrieval eval in the integration suite: precision@1 = 5/5 on the
+  synthetic fixture set.
+- Domain knowledge ported clean into `docs/domain.md` (thesis, use
+  cases, conversation guides, holds-vs-discarded review); no personal
+  or client data anywhere in the repository.
+
+What does not exist yet: real-channel proof on a WhatsApp test
+number, one real insurer portal CSV consolidated, one real Focus
+sandbox NFS-e, CI workflows (GitHub App permission), frontend.

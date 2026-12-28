@@ -14,7 +14,8 @@ clients/policies CRUD, WhatsApp webhook behind a channel interface
 (Evolution API adapter), intent orchestrator with human handoff and
 per-call LLM cost tracking, proven by integration tests against real
 PostgreSQL.
-See [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) for what exists today and
+See [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) for what exists today,
+[docs/domain.md](docs/domain.md) for the domain knowledge and
 [docs/architecture.md](docs/architecture.md) for the design.
 
 Architecture decisions:
