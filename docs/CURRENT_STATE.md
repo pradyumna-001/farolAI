@@ -114,6 +114,14 @@ tests:
   cases, conversation guides, holds-vs-discarded review); no personal
   or client data anywhere in the repository.
 
+- Insurer portal spike (ADR-004, proposed): credential vault with
+  envelope encryption, per-tenant wrapping keys, master-key rotation
+  and TOTP generation, plus a per-insurer access-route decision
+  (API / RPA / manual CSV) and statement-page extraction into the
+  ADR-003 parser — all proven by unit tests against a labeled
+  synthetic fixture. No real portal login yet: no test/sandbox
+  account exists, and no real credential is stored.
+
 What does not exist yet: real-channel proof on a WhatsApp test
 number, one real insurer portal CSV consolidated, one real Focus
 sandbox NFS-e, CI workflows (GitHub App permission), frontend.
