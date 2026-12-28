@@ -76,3 +76,10 @@ def test_totp_rfc6238_vector() -> None:
     seed = base64.b32encode(b"12345678901234567890").decode()
     assert totp_code(seed, at=59, digits=8) == "94287082"
     assert totp_code(seed, at=59) == "287082"
+
+
+def test_totp_unpadded_seed_accepted() -> None:
+    import base64
+
+    seed = base64.b32encode(b"12345678901234567890").decode().rstrip("=")
+    assert totp_code(seed, at=59, digits=8) == "94287082"

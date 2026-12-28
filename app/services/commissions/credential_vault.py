@@ -108,7 +108,9 @@ def rotate_master_key(
 
 def totp_code(seed_base32: str, *, at: float | None = None, digits: int = 6) -> str:
     """RFC 6238 TOTP code from a base32 seed (authenticator-app 2FA)."""
-    key = base64.b32decode(seed_base32.strip().upper().replace(" ", ""))
+    normalized = seed_base32.strip().upper().replace(" ", "").replace("-", "")
+    normalized += "=" * (-len(normalized) % 8)  # portals often omit padding
+    key = base64.b32decode(normalized)
     counter = int((time.time() if at is None else at) // 30)
     digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
     offset = digest[-1] & 0x0F

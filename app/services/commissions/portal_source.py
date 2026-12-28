@@ -19,6 +19,7 @@ account exists yet; that blocker is recorded in ADR-004.
 import csv
 import io
 import json
+import time
 from dataclasses import dataclass
 from enum import Enum
 from html.parser import HTMLParser
@@ -155,6 +156,10 @@ class FixturePortalSource:
         if self.totp_seed is not None:
             if credential.totp_seed is None:
                 raise PortalLoginError("portal requires TOTP but credential has no seed")
-            if totp_code(credential.totp_seed) != totp_code(self.totp_seed):
+            # Accept the current and previous 30s window, like real portals;
+            # a code generated at a window boundary must not flake the run.
+            now = time.time()
+            accepted = {totp_code(self.totp_seed, at=now), totp_code(self.totp_seed, at=now - 30)}
+            if totp_code(credential.totp_seed, at=now) not in accepted:
                 raise PortalLoginError("invalid TOTP code")
         return statement_html_to_csv(self.statement_html)
