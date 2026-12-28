@@ -4,6 +4,7 @@ Records every send instead of delivering it. Never wire this in a
 deployed environment: it proves the interface, not delivery.
 """
 
+import uuid
 from dataclasses import dataclass, field
 
 from app.services.channels import SendResult
@@ -18,4 +19,4 @@ class FakeChannel:
         if self.fail_with is not None:
             raise self.fail_with
         self.sent.append((instance_name, contact_id, text))
-        return SendResult(provider_message_id=f"fake-{len(self.sent)}")
+        return SendResult(provider_message_id=f"fake-{uuid.uuid4().hex}")
