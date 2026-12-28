@@ -20,6 +20,7 @@ from sqlalchemy import update
 from app.db.models import Conversation, Message
 from app.db.session import tenant_session
 from app.services.channels import InboundMessage
+from app.services.claims import find_active_claim, handle_claim_message
 from app.services.llm import LlmClient, LlmError
 
 _INTENT_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -96,6 +97,26 @@ def classify_intent(body: str | None) -> str:
     return "unknown"
 
 
+async def _record_route(conversation: Conversation, intent: str) -> None:
+    async with tenant_session(conversation.tenant_id) as session:
+        values: dict[str, str] = {"intent": intent}
+        if intent == "human":
+            values["status"] = "human"
+        await session.execute(
+            update(Conversation).where(Conversation.id == conversation.id).values(**values)
+        )
+        session.add(
+            Message(
+                tenant_id=conversation.tenant_id,
+                conversation_id=conversation.id,
+                direction="system",
+                kind="route",
+                body=f"route:{intent}",
+                status="recorded",
+            )
+        )
+
+
 async def orchestrate_reply(
     conversation: Conversation,
     inbound: InboundMessage,
@@ -106,6 +127,13 @@ async def orchestrate_reply(
         return None
 
     intent = classify_intent(inbound.body)
+    # An active claim owns the thread: answers to FNOL questions are
+    # claim turns, not new intents. A human request still wins.
+    if intent != "human":
+        active = await find_active_claim(conversation.tenant_id, conversation.id)
+        if active is not None or intent == "claim":
+            await _record_route(conversation, "claim")
+            return await handle_claim_message(conversation, inbound)
     async with tenant_session(conversation.tenant_id) as session:
         values: dict[str, str] = {"intent": intent}
         if intent == "human":

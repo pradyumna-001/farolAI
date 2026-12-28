@@ -79,7 +79,7 @@ def test_route_handoff_return_and_llm_cost(
 
     # Claim intent is routed deterministically and logged.
     assert _send(client, database, "Sofri um acidente agora")["status"] == "processed"
-    assert "sinistro" in fake_channel.sent[-1][2]
+    assert "Quando aconteceu" in fake_channel.sent[-1][2]  # FNOL collect turn
 
     conversations = client.get("/admin/conversations", headers=headers_a).json()
     mine = [c for c in conversations if c["contact_id"] == CONTACT]
