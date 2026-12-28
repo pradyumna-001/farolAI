@@ -8,20 +8,23 @@ provider can change without touching agent logic (ADR-002).
 
 ## Layout
 
+Modules marked *(planned)* are empty packages today; the description is the
+intended responsibility, not existing code.
+
 ```
 app/
-  agents/     claims, onboarding, renewal, commissioning, orchestrator
-  api/routes/ HTTP routes (health today; webhook/admin later)
-  core/       config, context, logging, security
-  db/         models and session (tenant-scoped)
-  graph/      typed agent graph state and builders
-  prompts/    versioned prompts
-  schemas/    request/response and domain schemas
-  services/   business services (claims, commissions, notifications, LLM)
-  workers/    scheduler and background pollers
+  agents/     (planned) claims, onboarding, renewal, commissioning, orchestrator
+  api/routes/ HTTP routes (health today; webhook/admin planned)
+  core/       config today; context, logging, security (planned)
+  db/         (planned) models and session (tenant-scoped)
+  graph/      (planned) typed agent graph state and builders
+  prompts/    (planned) versioned prompts
+  schemas/    (planned) request/response and domain schemas
+  services/   (planned) business services (claims, commissions, notifications, LLM)
+  workers/    (planned) scheduler and background pollers
   main.py     FastAPI entrypoint
 tests/unit/         fast tests, no external services
-tests/integration/  real-dependency tests (PostgreSQL, Redis)
+tests/integration/  (planned) real-dependency tests (PostgreSQL, Redis)
 docs/adrs/          architecture decision records
 ```
 

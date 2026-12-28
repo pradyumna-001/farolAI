@@ -22,6 +22,8 @@ Multi-tenant from day one, enforced in PostgreSQL:
   sets the tenant context per transaction (`SET LOCAL`), never globally.
 - The application database role has no `BYPASSRLS`; migrations run under a
   separate role.
+- Tenant tables use `FORCE ROW LEVEL SECURITY` and the application role must
+  not own them, so table ownership can never bypass the policies.
 - Application code also scopes queries by tenant (defense in depth), but
   RLS is the guarantee that holds when application code forgets.
 
