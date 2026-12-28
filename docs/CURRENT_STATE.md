@@ -1,0 +1,49 @@
+# Current state
+
+Foundation (F0) + tenancy (F1) slices. What exists today, verified by
+tests:
+
+- `app/` package: `agents/`, `api/routes/`, `core/`, `db/`, `graph/`,
+  `prompts/`, `schemas/`, `services/`, `workers/`, `main.py`, `cli.py`.
+- Environment-based settings in `app/core/config.py` (see `.env.example`);
+  typed DSNs and a closed `APP_ENV` set, so invalid env fails startup.
+  Two database roles: the app connects as `farolai_app` (no `BYPASSRLS`,
+  owns no tenant tables) via `DATABASE_URL`; migrations run as the owner
+  via `MIGRATION_DATABASE_URL`.
+- `GET /health` returns `{"status": "ok", "version": ..., "env": ...}`.
+  It reports process liveness only; it does not claim database or Redis
+  connectivity that is not checked yet.
+- Tenancy schema (`tenants`, `admin_users`, `clients`, `policies`) with
+  `tenant_id` on every tenant-owned table and composite foreign keys
+  that make cross-tenant references impossible. Alembic migrations in
+  `alembic/versions/` run from scratch on real PostgreSQL; the initial
+  migration creates the `farolai_app` role (password from
+  `FAROLAI_APP_PASSWORD`, never stored in the repo).
+- Row-level security: `ENABLE` + `FORCE` on all tenant tables, one
+  `tenant_isolation` policy keyed on the per-transaction
+  `app.current_tenant_id` setting. No setting matches no rows.
+  Integration tests against real PostgreSQL prove brokerage A cannot
+  read, update, delete or plant brokerage B's rows — including with a
+  query that omits the tenant filter.
+- Admin auth: scrypt password hashes, JWT (HS256) login at
+  `POST /auth/login`. The app role cannot read `admin_users` directly;
+  login goes through the `farolai_login_lookup` SECURITY DEFINER
+  function. First brokerage + admin are created by the operator CLI
+  (`python -m app.cli create-tenant`) over the owner DSN.
+- Admin CRUD: `/admin/clients` and `/admin/policies`
+  (create/list/get/patch/delete), tenant taken from the signed token,
+  cross-tenant rows answer 404. Deleting a client deletes its policies
+  (foreign-key cascade).
+- `docker-compose.yml`: API + one-shot migrate service + PostgreSQL 16 +
+  Redis 7 with healthchecks (PostgreSQL/Redis on loopback only). Not yet
+  verified by a real `docker compose up` run; that proof is pending the
+  CI docker job. Migrations require a superuser migration role (the
+  Compose default) because they create roles and re-own definer
+  functions; on managed PostgreSQL pre-create the roles accordingly.
+- Tooling: uv (`uv.lock`), ruff, mypy (strict, on `app`), pytest unit
+  tests plus real-PostgreSQL integration tests (`pgserver` dev
+  dependency, no Docker needed).
+
+What does not exist yet (next slices, in order): WhatsApp webhook and
+orchestrator, claims agent, onboarding, renewal outreach,
+commissioning, client memory.
