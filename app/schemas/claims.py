@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ClaimRead(BaseModel):
@@ -25,6 +25,11 @@ class ClaimRead(BaseModel):
     summary: str | None
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("collected_info")
+    @classmethod
+    def _hide_internal_keys(cls, value: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in value.items() if not k.startswith("_")}
 
 
 class RelayRequest(BaseModel):

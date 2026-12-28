@@ -35,7 +35,7 @@ async def find_claim(
 
 
 def _protocol(claim_id: uuid.UUID) -> str:
-    return f"FAROL-{claim_id.hex[:6].upper()}"
+    return f"FAROL-{claim_id.hex[:8].upper()}"
 
 
 async def handle_claim_message(conversation: Conversation, inbound: InboundMessage) -> str | None:

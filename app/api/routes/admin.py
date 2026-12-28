@@ -394,6 +394,8 @@ async def relay_claim_update(
     async with tenant_session(admin.tenant_id) as session:
         claim = await _get_claim(session, admin.tenant_id, claim_id)
         session.expunge(claim)
+    if claim.stage == "closed":
+        raise _conflict("claim is already closed")
     result = run_claim_turn(
         {
             "stage": claim.stage,

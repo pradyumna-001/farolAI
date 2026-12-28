@@ -1,6 +1,6 @@
 # Current state
 
-Foundation (F0) + tenancy (F1) + channel/orchestrator (F2) slices. What exists today, verified by
+Foundation (F0) + tenancy (F1) + channel/orchestrator (F2) + claims (F3) slices. What exists today, verified by
 tests:
 
 - `app/` package: `agents/`, `api/routes/`, `core/`, `db/`, `graph/`,
@@ -68,5 +68,16 @@ tests:
   provider call has been made yet (no key configured in this slice's
   proof; fake LLM fixture numbers are asserted as recorded sums).
 
-What does not exist yet (next slices, in order): claims agent,
-onboarding, renewal outreach, commissioning, client memory.
+- Claims agent: LangGraph graph (`collect_info` multi-turn FNOL ->
+  `classify` simple/severe -> `open_claim` with protocol, or
+  `escalate` to a human with a structured summary; `relay`/`close`
+  admin actions) with typed state persisted in the `claims` table
+  (RLS-protected) and versioned prompts in `app/prompts/claims.py`.
+  Classification is deterministic keyword rules ported from the
+  previous prototype's design; the LLM classify prompt is versioned
+  but not wired yet. E2E proven on real PostgreSQL with the fake
+  channel: simple claim FNOL to closure, severe claim escalation with
+  bot silence afterwards. Real-WhatsApp proof still owed (no chip).
+
+What does not exist yet (next slices, in order): onboarding, renewal
+outreach, commissioning, client memory.
