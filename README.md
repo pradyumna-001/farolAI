@@ -1,6 +1,52 @@
 # Farol AI
 
-AI agent platform for insurance brokerages: claims, onboarding, renewals and
-commissioning over WhatsApp, with multi-tenant data isolation per brokerage.
+AI agent platform for insurance brokerages. It automates the repetitive work
+around a brokerage's book of clients — claims intake and follow-up, client
+onboarding, renewal outreach and commission reconciliation — over WhatsApp,
+with every brokerage's data isolated from every other brokerage.
 
-Foundation is being built in slices; see `docs/CURRENT_STATE.md` once landed.
+## Status
+
+Foundation slice: package skeleton, local runtime (Docker Compose with
+PostgreSQL and Redis), health endpoint and base architecture docs.
+See [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) for what exists today and
+[docs/architecture.md](docs/architecture.md) for the design.
+
+Architecture decisions:
+- [ADR-001: Multi-tenant with row-level security](docs/adrs/ADR-001-multi-tenant-rls.md)
+- [ADR-002: WhatsApp channel behind an interface](docs/adrs/ADR-002-whatsapp-channel-interface.md)
+
+## Run locally
+
+```bash
+uv sync
+uv run uvicorn app.main:app --reload   # API on http://localhost:8000
+curl http://localhost:8000/health
+```
+
+Or the full local stack (API + PostgreSQL + Redis):
+
+```bash
+export POSTGRES_PASSWORD="$(openssl rand -hex 16)"  # no password in the repo
+docker compose up --build
+curl http://localhost:8000/health
+```
+
+Configuration is environment-based; see `.env.example`. The app's `.env`
+holds only application keys: settings load with `extra="forbid"`, so an
+unknown key (a typo, or a Compose-only variable such as
+`POSTGRES_PASSWORD`) fails startup instead of being silently ignored.
+Keep Compose variables in your shell environment or a separate file
+passed explicitly (`docker compose --env-file .env.compose up`) — never
+in the app's `.env`, even though Compose also reads a file named `.env`
+for interpolation.
+
+## Develop
+
+```bash
+uv run ruff check app tests
+uv run mypy app
+uv run pytest tests/unit -q
+```
+
+Conventions for contributors and coding agents: [CLAUDE.md](CLAUDE.md).
