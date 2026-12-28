@@ -1,9 +1,14 @@
 # Local development only. PostgreSQL and Redis publish on loopback
-# (127.0.0.1) so they are not reachable from the network; the password
-# below is a local-dev default, not a secret. Never run this file on a
-# shared or production host as-is: set a real POSTGRES_PASSWORD (and the
-# matching password in the api DATABASE_URL) and keep the loopback bind
-# or remove the published ports entirely.
+# (127.0.0.1) so they are not reachable from the network. No password is
+# stored in this repository: POSTGRES_PASSWORD must come from the shell
+# environment or a separate Compose env file, e.g.
+#   export POSTGRES_PASSWORD="$(openssl rand -hex 16)"
+#   docker compose up --build
+# or `docker compose --env-file .env.compose up` (never the app's .env;
+# see .env.example). Compose fails fast when it is unset. Keep the same
+# value across restarts of an existing pgdata volume, or reset it with
+# `docker compose down -v`. Never run this file on a shared or
+# production host as-is; keep the loopback bind or remove the ports.
 services:
   api:
     build: .
@@ -12,7 +17,7 @@ services:
     environment:
       APP_ENV: local
       # Plain postgresql:// until the tenancy slice installs a driver.
-      DATABASE_URL: postgresql://farolai:farolai@db:5432/farolai
+      DATABASE_URL: postgresql://farolai:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set (see header)}@db:5432/farolai
       REDIS_URL: redis://redis:6379/0
     depends_on:
       db:
@@ -24,7 +29,7 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: farolai
-      POSTGRES_PASSWORD: farolai
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set (see header)}
       POSTGRES_DB: farolai
     ports:
       - "127.0.0.1:5432:5432"

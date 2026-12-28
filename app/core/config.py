@@ -21,8 +21,10 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     # Plain postgresql:// until the tenancy slice installs a driver;
     # the driver scheme (e.g. postgresql+asyncpg://) lands with it.
+    # No password in the default: credentials come from the environment,
+    # never from the repository.
     database_url: PostgresDsn = PostgresDsn(
-        "postgresql://farolai:farolai@localhost:5432/farolai"
+        "postgresql://farolai@localhost:5432/farolai"
     )
     redis_url: RedisDsn = RedisDsn("redis://localhost:6379/0")
 
