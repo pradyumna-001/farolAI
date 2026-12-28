@@ -1,6 +1,6 @@
 # Current state
 
-Foundation (F0) + tenancy (F1) slices. What exists today, verified by
+Foundation (F0) + tenancy (F1) + channel/orchestrator (F2) slices. What exists today, verified by
 tests:
 
 - `app/` package: `agents/`, `api/routes/`, `core/`, `db/`, `graph/`,
@@ -44,6 +44,29 @@ tests:
   tests plus real-PostgreSQL integration tests (`pgserver` dev
   dependency, no Docker needed).
 
-What does not exist yet (next slices, in order): WhatsApp webhook and
-orchestrator, claims agent, onboarding, renewal outreach,
-commissioning, client memory.
+- WhatsApp channel behind an interface (ADR-002): Evolution API adapter
+  is the only provider-aware code; `POST /webhooks/whatsapp/evolution`
+  requires a shared secret outside local/test, resolves the brokerage
+  from the instance name through a definer function, persists
+  conversation + message idempotently (provider message id dedupe),
+  and replies through the channel. Send failures are recorded as
+  outbound messages with `status='failed'`. Not yet proven against a
+  real WhatsApp number: no test chip is available yet, so the main
+  path is proven with the fake channel on real PostgreSQL and the
+  Evolution adapter against a mocked HTTP transport.
+- Minimal orchestrator: deterministic Portuguese intent rules
+  (claim/onboarding/renewal/human/greeting) run before any model call;
+  unknown intent falls through to the LLM when configured, else a
+  menu. Routing decisions persist as `conversations.intent` plus a
+  `route:<intent>` system message. Human handoff
+  (`POST /admin/conversations/{id}/handoff`) silences the bot while
+  inbound keeps persisting; `return-to-bot` resumes it.
+- LLM access (`app/services/llm.py`): one OpenAI-compatible endpoint
+  from env config; every completed call records model, tokens and
+  cost in cents (`llm_calls`, RLS-protected), summable per
+  conversation at `GET /admin/conversations/{id}/llm-cost`. No real
+  provider call has been made yet (no key configured in this slice's
+  proof; fake LLM fixture numbers are asserted as recorded sums).
+
+What does not exist yet (next slices, in order): claims agent,
+onboarding, renewal outreach, commissioning, client memory.

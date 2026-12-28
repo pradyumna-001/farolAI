@@ -204,7 +204,7 @@ async def list_conversations(
     admin: Admin,
     limit: Limit = 50,
     offset: Offset = 0,
-    status_filter: str | None = Query(default=None, alias="status"),
+    status_filter: str | None = Query(default=None, alias="status", pattern="^(bot|human|closed)$"),
 ) -> list[Conversation]:
     async with tenant_session(admin.tenant_id) as session:
         query = (

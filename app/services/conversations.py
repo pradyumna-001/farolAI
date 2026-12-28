@@ -122,8 +122,11 @@ async def handle_inbound(
         send_status = "failed"
 
     async with tenant_session(tenant_id) as session:
-        session.add(
-            Message(
+        # ON CONFLICT DO NOTHING: a provider id collision must never
+        # turn an already-sent reply into a webhook 500.
+        await session.execute(
+            pg_insert(Message)
+            .values(
                 tenant_id=tenant_id,
                 conversation_id=conversation_id,
                 direction="outbound",
@@ -132,6 +135,7 @@ async def handle_inbound(
                 provider_message_id=provider_message_id,
                 status=send_status,
             )
+            .on_conflict_do_nothing(index_elements=["tenant_id", "provider_message_id"])
         )
         await session.execute(
             update(Conversation)

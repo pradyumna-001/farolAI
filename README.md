@@ -7,10 +7,13 @@ with every brokerage's data isolated from every other brokerage.
 
 ## Status
 
-Foundation + tenancy slices: package skeleton, local runtime (Docker
-Compose with PostgreSQL and Redis), health endpoint, multi-tenant
-schema with row-level security, JWT admin auth and clients/policies
-CRUD, proven by integration tests against real PostgreSQL.
+Foundation + tenancy + channel slices: package skeleton, local runtime
+(Docker Compose with PostgreSQL and Redis), health endpoint,
+multi-tenant schema with row-level security, JWT admin auth,
+clients/policies CRUD, WhatsApp webhook behind a channel interface
+(Evolution API adapter), intent orchestrator with human handoff and
+per-call LLM cost tracking, proven by integration tests against real
+PostgreSQL.
 See [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) for what exists today and
 [docs/architecture.md](docs/architecture.md) for the design.
 
