@@ -68,6 +68,7 @@ def test_migrations_from_scratch_force_rls_and_safe_app_role(
                     "channel_instances",
                     "clients",
                     "conversations",
+                    "llm_calls",
                     "messages",
                     "policies",
                     "tenants",

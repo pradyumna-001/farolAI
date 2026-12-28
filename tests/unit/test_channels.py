@@ -92,3 +92,13 @@ def test_evolution_send_failure_is_typed() -> None:
     unconfigured = EvolutionChannel(base_url="http://evolution.test", api_key="")
     with pytest.raises(ChannelError, match="not configured"):
         asyncio.run(unconfigured.send_text("brokerage-a", "5521", "Oi"))
+
+
+def test_llm_cost_computation_is_exact_decimal() -> None:
+    from decimal import Decimal
+
+    from app.services.llm import compute_cost_cents
+
+    # 100 input @10c/1k + 50 output @30c/1k = 1 + 1.5 = 2.5 cents.
+    assert compute_cost_cents(100, 50, Decimal("10"), Decimal("30")) == Decimal("2.5")
+    assert compute_cost_cents(0, 0, Decimal("10"), Decimal("30")) == Decimal("0")

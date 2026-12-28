@@ -10,6 +10,7 @@ filter on are defined here.
 
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
@@ -20,6 +21,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -237,3 +239,36 @@ class Message(TimestampMixin, Base):
     body: Mapped[str | None] = mapped_column(Text)
     provider_message_id: Mapped[str | None] = mapped_column(String(160))
     status: Mapped[str] = mapped_column(String(20), server_default="received", nullable=False)
+
+
+class LlmCall(TimestampMixin, Base):
+    """One LLM call with its recorded cost (CLAUDE.md: every call).
+
+    Cost is stored in cents as NUMERIC so per-conversation and
+    per-tenant sums are exact, never float approximations.
+    """
+
+    __tablename__ = "llm_calls"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_llm_calls_tenant_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "conversation_id"],
+            ["conversations.tenant_id", "conversations.id"],
+            ondelete="SET NULL (conversation_id)",
+            name="fk_llm_calls_conversation_same_tenant",
+        ),
+        CheckConstraint("prompt_tokens >= 0", name="ck_llm_calls_prompt_tokens"),
+        CheckConstraint("completion_tokens >= 0", name="ck_llm_calls_completion_tokens"),
+        CheckConstraint("cost_cents >= 0", name="ck_llm_calls_cost_cents"),
+        Index("ix_llm_calls_tenant_id", "tenant_id"),
+        Index("ix_llm_calls_conversation", "tenant_id", "conversation_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    conversation_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    purpose: Mapped[str] = mapped_column(String(80), nullable=False)
+    model: Mapped[str] = mapped_column(String(120), nullable=False)
+    prompt_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
+    completion_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
+    cost_cents: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
