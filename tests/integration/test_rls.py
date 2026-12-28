@@ -199,3 +199,38 @@ def test_app_role_cannot_read_admin_users_or_bootstrap(
             await connection.close()
 
     asyncio.run(check())
+
+
+def test_migration_downgrade_and_reupgrade_cycle(database: Database) -> None:
+    """Migrations roll back to base and re-apply cleanly on a fresh DB."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    async def create_db() -> None:
+        engine = create_async_engine(database.owner_url, isolation_level="AUTOCOMMIT")
+        try:
+            async with engine.connect() as connection:
+                await connection.execute(text("CREATE DATABASE farolai_cycle"))
+        finally:
+            await engine.dispose()
+
+    asyncio.run(create_db())
+    cycle_url = database.owner_url.replace("/postgres?", "/farolai_cycle?")
+    env = {
+        **os.environ,
+        "MIGRATION_DATABASE_URL": cycle_url,
+        "DATABASE_URL": cycle_url,
+    }
+    root = Path(__file__).resolve().parents[2]
+    for args in (["upgrade", "head"], ["downgrade", "base"], ["upgrade", "head"]):
+        result = subprocess.run(
+            [sys.executable, "-m", "alembic", *args],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, (args, result.stdout, result.stderr)

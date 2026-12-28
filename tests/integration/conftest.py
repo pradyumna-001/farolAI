@@ -15,10 +15,11 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-import pgserver
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
+
+pgserver = pytest.importorskip("pgserver", reason="pgserver wheel unavailable on this platform")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 

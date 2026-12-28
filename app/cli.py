@@ -61,6 +61,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "create-tenant":
+        email = args.admin_email.strip().lower()
+        local, separator, domain = email.partition("@")
+        if not separator or not local or "." not in domain:
+            parser.error("--admin-email must be a valid email address")
         if not _SLUG.match(args.slug):
             parser.error("--slug must be lowercase letters, digits, hyphens")
         password = os.environ.get("FAROLAI_ADMIN_PASSWORD", "")

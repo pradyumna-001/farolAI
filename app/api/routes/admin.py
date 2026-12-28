@@ -92,6 +92,8 @@ async def update_client(client_id: uuid.UUID, payload: ClientUpdate, admin: Admi
     async with tenant_session(admin.tenant_id) as session:
         client = await _get_client(session, admin.tenant_id, client_id)
         for field, value in payload.model_dump(exclude_unset=True).items():
+            if field == "name" and value is None:
+                continue  # required field: null means "leave unchanged"
             setattr(client, field, value)
         try:
             await session.flush()

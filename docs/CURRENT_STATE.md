@@ -32,7 +32,8 @@ tests:
   (`python -m app.cli create-tenant`) over the owner DSN.
 - Admin CRUD: `/admin/clients` and `/admin/policies`
   (create/list/get/patch/delete), tenant taken from the signed token,
-  cross-tenant rows answer 404.
+  cross-tenant rows answer 404. Deleting a client deletes its policies
+  (foreign-key cascade).
 - `docker-compose.yml`: API + one-shot migrate service + PostgreSQL 16 +
   Redis 7 with healthchecks (PostgreSQL/Redis on loopback only). Not yet
   verified by a real `docker compose up` run; that proof is pending the

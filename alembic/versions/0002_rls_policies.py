@@ -89,11 +89,11 @@ def upgrade() -> None:
         )
         LANGUAGE sql
         SECURITY DEFINER
-        SET search_path = public
+        SET search_path = ''
         AS $$
             SELECT id, tenant_id, password_hash, is_active
-            FROM admin_users
-            WHERE email = lower(p_email)
+            FROM public.admin_users
+            WHERE email = pg_catalog.lower(p_email)
         $$
         """
     )
@@ -112,16 +112,16 @@ def upgrade() -> None:
         RETURNS TABLE (tenant_id uuid, admin_id uuid)
         LANGUAGE plpgsql
         SECURITY DEFINER
-        SET search_path = public
+        SET search_path = ''
         AS $$
         DECLARE
-            new_tenant_id uuid := gen_random_uuid();
-            new_admin_id uuid := gen_random_uuid();
+            new_tenant_id uuid := pg_catalog.gen_random_uuid();
+            new_admin_id uuid := pg_catalog.gen_random_uuid();
         BEGIN
-            INSERT INTO tenants (id, name, slug)
+            INSERT INTO public.tenants (id, name, slug)
             VALUES (new_tenant_id, p_name, p_slug);
-            INSERT INTO admin_users (id, tenant_id, email, password_hash)
-            VALUES (new_admin_id, new_tenant_id, lower(p_email), p_password_hash);
+            INSERT INTO public.admin_users (id, tenant_id, email, password_hash)
+            VALUES (new_admin_id, new_tenant_id, pg_catalog.lower(p_email), p_password_hash);
             RETURN QUERY SELECT new_tenant_id, new_admin_id;
         END
         $$
