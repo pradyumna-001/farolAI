@@ -1,6 +1,6 @@
 # Current state
 
-Foundation (F0) + tenancy (F1) + channel/orchestrator (F2) + claims (F3) slices. What exists today, verified by
+Foundation (F0) + tenancy (F1) + channel/orchestrator (F2) + claims (F3) + onboarding/renewal (F4/F5) slices. What exists today, verified by
 tests:
 
 - `app/` package: `agents/`, `api/routes/`, `core/`, `db/`, `graph/`,
@@ -79,5 +79,19 @@ tests:
   channel: simple claim FNOL to closure, severe claim escalation with
   bot silence afterwards. Real-WhatsApp proof still owed (no chip).
 
-What does not exist yet (next slices, in order): onboarding, renewal
-outreach, commissioning, client memory.
+- Onboarding: `/register` (or `/cadastrar`) starts a durable flow
+  session collecting client + policy one field per turn (document and
+  date validated, invalid answers re-asked); completion creates/links
+  the client and policy under the tenant and links the conversation.
+  `/cancel` (or `/cancelar`) aborts and creates nothing.
+- Renewal: `python -m app.workers.renewal --once` (or daily loop)
+  sends the 60/30-day cadence to clients whose active policies end in
+  the window, idempotent per policy/cadence/end date, failures
+  recorded (no phone/instance) instead of skipped. Candidates come
+  from a definer function; sends run inside each tenant's context.
+  Replies are qualified deterministically (interested -> qualified,
+  declined -> declined). Simulated-clock integration proof included;
+  real-WhatsApp delivery still owed (no chip).
+
+What does not exist yet (next slices, in order): commissioning,
+client memory.

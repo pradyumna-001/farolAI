@@ -137,6 +137,11 @@ async def _complete(
                 Policy.policy_number == data["policy_number"],
             )
         )
+        if policy is not None and policy.client_id != client.id:
+            return (
+                "Essa apólice já está cadastrada para outro cliente. "
+                "Um corretor vai verificar e te retornar por aqui."
+            )
         if policy is None:
             policy = Policy(
                 id=uuid.uuid4(),
