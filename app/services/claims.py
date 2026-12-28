@@ -9,17 +9,23 @@ from app.db.session import tenant_session
 from app.graph.claims import ClaimState, run_claim_turn
 from app.services.channels import InboundMessage
 
-ACTIVE_STAGES = ("collecting", "classified", "open")
+# Only a collecting claim consumes conversation turns as FNOL answers.
+# An open claim is referenced, not re-collected.
+COLLECTING_STAGES = ("collecting", "classified")
 
 
-async def find_active_claim(tenant_id: uuid.UUID, conversation_id: uuid.UUID) -> Claim | None:
+async def find_claim(
+    tenant_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    stages: tuple[str, ...] = COLLECTING_STAGES,
+) -> Claim | None:
     async with tenant_session(tenant_id) as session:
         claim = await session.scalar(
             select(Claim)
             .where(
                 Claim.tenant_id == tenant_id,
                 Claim.conversation_id == conversation_id,
-                Claim.stage.in_(ACTIVE_STAGES),
+                Claim.stage.in_(stages),
             )
             .order_by(Claim.created_at.desc())
         )
@@ -35,9 +41,10 @@ def _protocol(claim_id: uuid.UUID) -> str:
 async def handle_claim_message(conversation: Conversation, inbound: InboundMessage) -> str | None:
     """Advance the conversation's claim by one turn; return the reply."""
     tenant_id = conversation.tenant_id
-    claim = await find_active_claim(tenant_id, conversation.id)
+    claim = await find_claim(tenant_id, conversation.id)
     if claim is None:
         claim = Claim(
+            id=uuid.uuid4(),
             tenant_id=tenant_id,
             conversation_id=conversation.id,
             client_id=conversation.client_id,

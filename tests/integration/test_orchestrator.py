@@ -114,6 +114,12 @@ def test_route_handoff_return_and_llm_cost(
     assert returned.status_code == 200
     assert returned.json()["status"] == "bot"
 
+    # Finish the FNOL collection: the claim opens as simple.
+    assert _send(client, database, "hoje às 9h")["status"] == "processed"
+    assert _send(client, database, "Centro")["status"] == "processed"
+    assert _send(client, database, "ABC1D23")["status"] == "processed"
+    assert "protocolo" in fake_channel.sent[-1][2]
+
     # Unknown intent goes to the LLM; cost is recorded and summable.
     assert _send(client, database, "vocês atendem aos sábados?")["status"] == "processed"
     assert fake_channel.sent[-1][2] == "Claro, posso ajudar com isso."
@@ -152,6 +158,9 @@ def test_route_handoff_return_and_llm_cost(
                 assert list(routes) == [
                     "route:claim",
                     "route:human",
+                    "route:claim",
+                    "route:claim",
+                    "route:claim",
                     "route:unknown",
                     "route:unknown",
                 ]

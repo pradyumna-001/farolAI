@@ -20,7 +20,7 @@ from sqlalchemy import update
 from app.db.models import Conversation, Message
 from app.db.session import tenant_session
 from app.services.channels import InboundMessage
-from app.services.claims import find_active_claim, handle_claim_message
+from app.services.claims import find_claim, handle_claim_message
 from app.services.llm import LlmClient, LlmError
 
 _INTENT_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -130,9 +130,19 @@ async def orchestrate_reply(
     # An active claim owns the thread: answers to FNOL questions are
     # claim turns, not new intents. A human request still wins.
     if intent != "human":
-        active = await find_active_claim(conversation.tenant_id, conversation.id)
-        if active is not None or intent == "claim":
+        collecting = await find_claim(conversation.tenant_id, conversation.id)
+        if collecting is not None:
             await _record_route(conversation, "claim")
+            return await handle_claim_message(conversation, inbound)
+        if intent == "claim":
+            await _record_route(conversation, "claim")
+            open_claim = await find_claim(conversation.tenant_id, conversation.id, stages=("open",))
+            if open_claim is not None:
+                return (
+                    f"Seu sinistro {open_claim.protocol} já está aberto e "
+                    "sendo acompanhado pela corretora. "
+                    "Se for um novo sinistro, me conte o que aconteceu."
+                )
             return await handle_claim_message(conversation, inbound)
     async with tenant_session(conversation.tenant_id) as session:
         values: dict[str, str] = {"intent": intent}
