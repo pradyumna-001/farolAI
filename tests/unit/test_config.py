@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -51,3 +53,47 @@ def test_invalid_app_env_breaks_startup(
 def test_unknown_setting_key_is_forbidden() -> None:
     with pytest.raises(ValidationError):
         Settings(_env_file=None, databse_url="postgresql://x/y")  # type: ignore[call-arg]
+
+
+def test_typo_key_in_real_env_file_breaks_startup(tmp_path: Path) -> None:
+    # A real .env file on disk, not kwargs: extra="forbid" must catch the
+    # typo'd key when the file is actually read at startup.
+    env_file = tmp_path / ".env"
+    env_file.write_text("APP_ENV=test\nDATABSE_URL=postgresql://x/y\n")
+    with pytest.raises(ValidationError, match="databse_url"):
+        Settings(_env_file=env_file)
+
+
+def test_compose_only_key_in_app_env_file_breaks_startup(tmp_path: Path) -> None:
+    # Documented in .env.example/README: Compose variables (POSTGRES_*)
+    # never go in the app's .env. This is the failure that separation
+    # prevents; it must stay loud, not silently ignored.
+    env_file = tmp_path / ".env"
+    env_file.write_text("POSTGRES_PASSWORD=local-dev-only\n")
+    with pytest.raises(ValidationError, match="postgres_password"):
+        Settings(_env_file=env_file)
+
+
+def test_valid_real_env_file_loads(tmp_path: Path) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text("APP_ENV=test\nAPP_VERSION=9.9.9\n")
+    settings = Settings(_env_file=env_file)
+    assert settings.app_env == "test"
+    assert settings.app_version == "9.9.9"
+
+
+def test_create_app_with_invalid_env_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # End to end: create_app() itself must refuse to build the app when
+    # the environment is invalid, not just Settings() in isolation.
+    from app.core.config import get_settings
+    from app.main import create_app
+
+    monkeypatch.setenv("DATABASE_URL", "not-a-url")
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(ValidationError):
+            create_app()
+    finally:
+        get_settings.cache_clear()
