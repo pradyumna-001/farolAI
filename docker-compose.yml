@@ -1,3 +1,9 @@
+# Local development only. PostgreSQL and Redis publish on loopback
+# (127.0.0.1) so they are not reachable from the network; the password
+# below is a local-dev default, not a secret. Never run this file on a
+# shared or production host as-is: set a real POSTGRES_PASSWORD (and the
+# matching password in the api DATABASE_URL) and keep the loopback bind
+# or remove the published ports entirely.
 services:
   api:
     build: .
@@ -5,7 +11,8 @@ services:
       - "8000:8000"
     environment:
       APP_ENV: local
-      DATABASE_URL: postgresql+asyncpg://farolai:farolai@db:5432/farolai
+      # Plain postgresql:// until the tenancy slice installs a driver.
+      DATABASE_URL: postgresql://farolai:farolai@db:5432/farolai
       REDIS_URL: redis://redis:6379/0
     depends_on:
       db:
@@ -20,7 +27,7 @@ services:
       POSTGRES_PASSWORD: farolai
       POSTGRES_DB: farolai
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -32,7 +39,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
