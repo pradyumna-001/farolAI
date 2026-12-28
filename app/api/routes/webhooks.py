@@ -10,6 +10,8 @@ from app.db.models import Conversation
 from app.services.channels import InboundMessage, WhatsAppChannel
 from app.services.channels.evolution import EvolutionChannel, parse_evolution_webhook
 from app.services.conversations import handle_inbound
+from app.services.llm import LlmClient, OpenAiCompatibleLlm
+from app.services.orchestrator import orchestrate_reply
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 
@@ -18,18 +20,16 @@ def get_channel() -> WhatsAppChannel:
     return EvolutionChannel()
 
 
-async def _ack_reply(conversation: Conversation, inbound: InboundMessage) -> str | None:
-    # Replaced by the orchestrator in the next slice; human-owned
-    # threads already stay silent here.
-    if conversation.status != "bot":
-        return None
-    return "Olá! Recebemos sua mensagem e já vamos te atender."
+def get_llm() -> LlmClient | None:
+    llm = OpenAiCompatibleLlm()
+    return llm if llm.configured else None
 
 
 @router.post("/whatsapp/evolution")
 async def evolution_webhook(
     request: Request,
     channel: Annotated[WhatsAppChannel, Depends(get_channel)],
+    llm: Annotated[LlmClient | None, Depends(get_llm)],
     x_webhook_secret: str | None = Header(default=None),
 ) -> dict[str, str]:
     settings = get_settings()
@@ -58,7 +58,10 @@ async def evolution_webhook(
     if inbound is None:
         return {"status": "ignored"}
 
-    outcome = await handle_inbound(inbound, channel, _ack_reply)
+    async def reply_fn(conversation: Conversation, message: InboundMessage) -> str | None:
+        return await orchestrate_reply(conversation, message, llm)
+
+    outcome = await handle_inbound(inbound, channel, reply_fn)
     if outcome.status == "unknown_instance":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown instance")
     if outcome.status == "inactive_instance":

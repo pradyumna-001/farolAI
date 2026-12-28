@@ -102,3 +102,17 @@ def test_llm_cost_computation_is_exact_decimal() -> None:
     # 100 input @10c/1k + 50 output @30c/1k = 1 + 1.5 = 2.5 cents.
     assert compute_cost_cents(100, 50, Decimal("10"), Decimal("30")) == Decimal("2.5")
     assert compute_cost_cents(0, 0, Decimal("10"), Decimal("30")) == Decimal("0")
+
+
+def test_classify_intent_portuguese_rules() -> None:
+    from app.services.orchestrator import classify_intent
+
+    assert classify_intent("Sofri um acidente agora") == "claim"
+    assert classify_intent("quero falar com um atendente") == "human"
+    assert classify_intent("/cadastrar") == "onboarding"
+    assert classify_intent("minha apólice vence mês que vem, renovação?") == "renewal"
+    assert classify_intent("Olá, bom dia") == "greeting"
+    assert classify_intent("qual o horário de funcionamento?") == "unknown"
+    assert classify_intent(None) == "unknown"
+    # Human request wins over a claim mention in the same message.
+    assert classify_intent("sinistro, quero um atendente") == "human"
