@@ -7,8 +7,10 @@ with every brokerage's data isolated from every other brokerage.
 
 ## Status
 
-Foundation slice: package skeleton, local runtime (Docker Compose with
-PostgreSQL and Redis), health endpoint and base architecture docs.
+Foundation + tenancy slices: package skeleton, local runtime (Docker
+Compose with PostgreSQL and Redis), health endpoint, multi-tenant
+schema with row-level security, JWT admin auth and clients/policies
+CRUD, proven by integration tests against real PostgreSQL.
 See [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) for what exists today and
 [docs/architecture.md](docs/architecture.md) for the design.
 
@@ -47,7 +49,7 @@ for interpolation.
 ```bash
 uv run ruff check app tests
 uv run mypy app
-uv run pytest tests/unit -q
+uv run pytest tests/unit tests/integration -q
 ```
 
 Conventions for contributors and coding agents: [CLAUDE.md](CLAUDE.md).
