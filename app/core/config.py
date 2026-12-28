@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     # Application role: farolai_app, subject to row-level security.
     database_url: PostgresDsn = PostgresDsn(
-        "postgresql+asyncpg://farolai_app:farolai_app@localhost:5432/farolai"
+        "postgresql+asyncpg://farolai_app@localhost:5432/farolai"
     )
     # Owner role, used only by Alembic migrations. Falls back to
     # database_url when unset (single-role local setups); real

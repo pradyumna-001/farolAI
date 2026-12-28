@@ -27,6 +27,8 @@ curl http://localhost:8000/health
 Or the full local stack (API + PostgreSQL + Redis):
 
 ```bash
+export POSTGRES_PASSWORD="$(openssl rand -hex 16)"  # no passwords in the repo
+export APP_DB_PASSWORD="$(openssl rand -hex 16)"
 docker compose up --build
 curl http://localhost:8000/health
 ```

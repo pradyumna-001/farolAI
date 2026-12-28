@@ -1,9 +1,16 @@
 # Local development only. PostgreSQL and Redis publish on loopback
-# (127.0.0.1) so they are not reachable from the network; the password
-# below is a local-dev default, not a secret. Never run this file on a
-# shared or production host as-is: set a real POSTGRES_PASSWORD (and the
-# matching password in the api DATABASE_URL) and keep the loopback bind
-# or remove the published ports entirely.
+# (127.0.0.1) so they are not reachable from the network. No password is
+# stored in this repository: POSTGRES_PASSWORD (owner/migration role) and
+# APP_DB_PASSWORD (application role, set by the migration) must come from
+# the shell environment or a separate Compose env file, e.g.
+#   export POSTGRES_PASSWORD="$(openssl rand -hex 16)"
+#   export APP_DB_PASSWORD="$(openssl rand -hex 16)"
+#   docker compose up --build
+# or `docker compose --env-file .env.compose up` (never the app's .env;
+# see .env.example). Compose fails fast when either is unset. Keep the
+# same values across restarts of an existing pgdata volume, or reset it
+# with `docker compose down -v`. Never run this file on a shared or
+# production host as-is; keep the loopback bind or remove the ports.
 services:
   api:
     build: .
@@ -12,7 +19,7 @@ services:
     environment:
       APP_ENV: local
       # Application role: created by the migration, subject to RLS.
-      DATABASE_URL: postgresql+asyncpg://farolai_app:farolai_app@db:5432/farolai
+      DATABASE_URL: postgresql+asyncpg://farolai_app:${APP_DB_PASSWORD:?APP_DB_PASSWORD must be set (see header)}@db:5432/farolai
       REDIS_URL: redis://redis:6379/0
     depends_on:
       migrate:
@@ -26,7 +33,8 @@ services:
     command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]
     environment:
       APP_ENV: local
-      MIGRATION_DATABASE_URL: postgresql+asyncpg://farolai:farolai@db:5432/farolai
+      MIGRATION_DATABASE_URL: postgresql+asyncpg://farolai:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set (see header)}@db:5432/farolai
+      FAROLAI_APP_PASSWORD: ${APP_DB_PASSWORD:?APP_DB_PASSWORD must be set (see header)}
     depends_on:
       db:
         condition: service_healthy
@@ -35,7 +43,7 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: farolai
-      POSTGRES_PASSWORD: farolai
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set (see header)}
       POSTGRES_DB: farolai
     ports:
       - "127.0.0.1:5432:5432"

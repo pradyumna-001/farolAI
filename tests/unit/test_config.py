@@ -10,7 +10,7 @@ def test_settings_defaults() -> None:
     settings = Settings(_env_file=None)
     assert settings.app_env == "local"
     # Tenancy slice: asyncpg driver, application role subject to RLS.
-    assert str(settings.database_url).startswith("postgresql+asyncpg://farolai_app:")
+    assert str(settings.database_url).startswith("postgresql+asyncpg://farolai_app@")
     assert str(settings.redis_url).startswith("redis://")
 
 
