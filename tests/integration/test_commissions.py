@@ -78,17 +78,35 @@ def test_import_consolidation_and_invoice(
     assert summary_b["insurers"] == []
     assert summary_b["total_commission_cents"] == 0
 
+    # Issuance is gated by the approvals queue (issue #30): requesting an
+    # invoice enqueues a pending approval and does not call the provider.
     invoice = client.post(
         "/admin/invoices",
         headers=headers_a,
         json={"insurer": "Example Seguros", "competence": "2027-01"},
     )
-    assert invoice.status_code == 201, invoice.text
-    issued = invoice.json()
+    assert invoice.status_code == 202, invoice.text
+    approval = invoice.json()
+    assert approval["kind"] == "invoice_issue"
+    assert approval["status"] == "pending"
+    assert approval["payload"]["amount_cents"] == 80000
+    assert fake_provider.issued == []
+
+    approved = client.post(
+        f"/dashboard/approvals/{approval['id']}/approve",
+        headers=headers_a,
+        json={},
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["status"] == "approved"
+    assert approved.json()["execution_status"] == "executed"
+    assert fake_provider.issued == [("Example Seguros", "2027-01", 80000)]
+
+    invoices = client.get("/admin/invoices", headers=headers_a).json()
+    issued = next(row for row in invoices if row["competence"] == "2027-01")
     assert issued["amount_cents"] == 80000
     assert issued["status"] == "issued"
     assert issued["provider_invoice_id"] == "fake-nfse-1"
-    assert fake_provider.issued == [("Example Seguros", "2027-01", 80000)]
 
     duplicate = client.post(
         "/admin/invoices",

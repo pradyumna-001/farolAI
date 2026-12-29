@@ -65,6 +65,8 @@ def test_migrations_from_scratch_force_rls_and_safe_app_role(
                 ).scalars()
                 assert list(forced) == [
                     "admin_users",
+                    "approval_audit",
+                    "approval_requests",
                     "channel_instances",
                     "claims",
                     "client_facts",

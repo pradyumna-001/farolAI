@@ -15,12 +15,14 @@ from typing import Any
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Identity,
     Index,
     Integer,
     Numeric,
@@ -484,7 +486,10 @@ class Invoice(TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "id", name="uq_invoices_tenant_id"),
         UniqueConstraint("tenant_id", "insurer", "competence", name="uq_invoices_period"),
-        CheckConstraint("status IN ('issued', 'failed', 'cancelled')", name="ck_invoices_status"),
+        CheckConstraint(
+            "status IN ('pending_approval', 'issued', 'failed', 'cancelled')",
+            name="ck_invoices_status",
+        ),
         CheckConstraint("amount_cents >= 0", name="ck_invoices_amount_cents"),
         Index("ix_invoices_tenant_id", "tenant_id"),
     )
@@ -541,3 +546,110 @@ class ClientFact(TimestampMixin, Base):
     fact: Mapped[str] = mapped_column(Text, nullable=False)
     source: Mapped[str] = mapped_column(String(40), server_default="conversation", nullable=False)
     embedding: Mapped[list[float] | None] = mapped_column(Vector(384))
+
+
+class ApprovalRequest(TimestampMixin, Base):
+    """One pending broker decision (approvals queue, issue #30).
+
+    ``kind`` names the gated action (invoice issuance, claim escalation,
+    daily report send); ``payload`` carries everything its executor needs.
+    State machine: pending -> approved | rejected | expired. Execution is
+    tracked separately so an approved action whose executor failed stays
+    visible as ``execution_status='failed'`` instead of looking done.
+    """
+
+    __tablename__ = "approval_requests"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_approval_requests_tenant_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "requested_by"],
+            ["admin_users.tenant_id", "admin_users.id"],
+            ondelete="SET NULL (requested_by)",
+            name="fk_approvals_requested_by_same_tenant",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "decided_by"],
+            ["admin_users.tenant_id", "admin_users.id"],
+            ondelete="SET NULL (decided_by)",
+            name="fk_approvals_decided_by_same_tenant",
+        ),
+        CheckConstraint(
+            "kind IN ('invoice_issue', 'claim_escalation', 'daily_report')",
+            name="ck_approval_requests_kind",
+        ),
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected', 'expired')",
+            name="ck_approval_requests_status",
+        ),
+        CheckConstraint(
+            "execution_status IN ('not_executed', 'executed', 'failed', 'discarded')",
+            name="ck_approval_requests_execution_status",
+        ),
+        Index("ix_approval_requests_tenant_id", "tenant_id"),
+        Index("ix_approval_requests_tenant_status", "tenant_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    kind: Mapped[str] = mapped_column(String(40), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}", nullable=False)
+    status: Mapped[str] = mapped_column(String(20), server_default="pending", nullable=False)
+    # Null requested_by/decided_by means the system (producer/sweep), not a person.
+    requested_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    execution_status: Mapped[str] = mapped_column(
+        String(20), server_default="not_executed", nullable=False
+    )
+    executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    execution_result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    execution_error: Mapped[str | None] = mapped_column(Text)
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ApprovalAudit(Base):
+    """Append-only audit trail for one approval (who, when, decision)."""
+
+    __tablename__ = "approval_audit"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_approval_audit_tenant_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "approval_id"],
+            ["approval_requests.tenant_id", "approval_requests.id"],
+            ondelete="CASCADE",
+            name="fk_approval_audit_approval_same_tenant",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "actor_id"],
+            ["admin_users.tenant_id", "admin_users.id"],
+            ondelete="SET NULL (actor_id)",
+            name="fk_approval_audit_actor_same_tenant",
+        ),
+        CheckConstraint(
+            "action IN ('created', 'approved', 'rejected', 'expired', 'executed', "
+            "'execution_failed', 'discarded', 'notified')",
+            name="ck_approval_audit_action",
+        ),
+        Index("ix_approval_audit_tenant_id", "tenant_id"),
+        Index("ix_approval_audit_approval", "tenant_id", "approval_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    # Monotonic insertion order: audit rows written in one transaction share
+    # created_at, so the trail orders by seq, never by random UUID.
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True), nullable=False)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    approval_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    # Null actor means the system (producer, expiry/notification sweep).
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    action: Mapped[str] = mapped_column(String(30), nullable=False)
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
