@@ -1,6 +1,6 @@
 # Current state
 
-Foundation (F0) + tenancy (F1) + channel/orchestrator (F2) + claims (F3) + onboarding/renewal (F4/F5) + commissions (F6) + memory/docs (F7) + dashboard read API (F9) slices. What exists today, verified by
+Foundation (F0) + tenancy (F1) + channel/orchestrator (F2) + claims (F3) + onboarding/renewal (F4/F5) + commissions (F6) + memory/docs (F7) + dashboard read API + approvals queue (F9) slices. What exists today, verified by
 tests:
 
 - `app/` package: `agents/`, `api/routes/`, `core/`, `db/`, `graph/`,
@@ -130,6 +130,23 @@ tests:
   Tenant-scoped via JWT + RLS; integration tests on real PostgreSQL prove
   brokerage B sees none of A's rows and A's client file answers 404 to B.
   Contract for the frontend repository: `docs/dashboard-api.md`.
+
+- Approvals queue (issue #30): `approval_requests` + append-only
+  `approval_audit` (RLS-protected), state machine
+  pending/approved/rejected/expired with execution tracked separately
+  (failed executions stay visible). Producers wired: NFS-e issuance is
+  gated (`POST /admin/invoices` answers 202 with a pending approval; the
+  provider runs only on approve), claim escalation via
+  `POST /admin/claims/{id}/escalate`, and a daily report built from the
+  tenant's KPIs (`POST /dashboard/approvals/daily-report`) sent over
+  WhatsApp to the configured broker number on approve. Approvals waiting
+  beyond the threshold notify the broker on WhatsApp once
+  (`POST /dashboard/approvals/notify-stale` sweep). E2E proof per kind on
+  real PostgreSQL with fake provider/channel, including expired approvals
+  never executing and cross-tenant approve/reject answering 404. Caveats:
+  no scheduler yet (expiry/notification sweeps are lazy/endpoint-driven),
+  the automatic severe-claim safety escalation stays immediate and
+  ungated, and real Focus/WhatsApp delivery is still owed.
 
 What does not exist yet: real-channel proof on a WhatsApp test
 number, one real insurer portal CSV consolidated, one real Focus

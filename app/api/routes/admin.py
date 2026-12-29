@@ -20,6 +20,7 @@ from app.api.deps import get_current_admin
 from app.api.routes.webhooks import get_channel
 from app.core.security import AdminContext
 from app.db.models import (
+    ApprovalRequest,
     ChannelInstance,
     Claim,
     Client,
@@ -33,17 +34,18 @@ from app.db.models import (
 )
 from app.db.session import tenant_session
 from app.graph.claims import run_claim_turn
+from app.schemas.approvals import ApprovalRead
 from app.schemas.claims import ClaimRead, RelayRequest
 from app.schemas.clients import ClientCreate, ClientRead, ClientUpdate
 from app.schemas.conversations import ConversationRead, LlmCostRead
 from app.schemas.facts import FactCreate, FactRead
 from app.schemas.invoices import InvoiceCreate, InvoiceRead
 from app.schemas.policies import PolicyCreate, PolicyRead, PolicyUpdate
+from app.services.approvals import add_approval, build_approval, create_approval
 from app.services.channels import ChannelError, WhatsAppChannel
 from app.services.commissions import import_commissions_csv
 from app.services.invoicing import (
     FocusNfeProvider,
-    InvoiceError,
     InvoiceProvider,
 )
 from app.services.memory import remember_fact
@@ -443,6 +445,29 @@ async def close_claim(
     return updated
 
 
+@router.post("/claims/{claim_id}/escalate", response_model=ApprovalRead, status_code=202)
+async def escalate_claim(claim_id: uuid.UUID, admin: Admin) -> ApprovalRequest:
+    """Enqueue a claim escalation for broker approval (issue #30).
+
+    The claim is not escalated until the approval is approved. The
+    automatic severe-claim safety escalation in the claims graph stays
+    immediate and is not gated by this queue.
+    """
+    async with tenant_session(admin.tenant_id) as session:
+        claim = await _get_claim(session, admin.tenant_id, claim_id)
+        if claim.stage == "closed":
+            raise _conflict("claim is already closed")
+        if claim.stage == "escalated":
+            raise _conflict("claim is already escalated")
+        protocol = claim.protocol
+    return await create_approval(
+        admin.tenant_id,
+        "claim_escalation",
+        {"claim_id": str(claim_id), "protocol": protocol},
+        admin.admin_id,
+    )
+
+
 def get_invoice_provider() -> InvoiceProvider:
     return FocusNfeProvider()
 
@@ -503,13 +528,14 @@ async def commissions_summary(
     }
 
 
-@router.post("/invoices", response_model=InvoiceRead, status_code=201)
-async def issue_invoice(
-    payload: InvoiceCreate,
-    admin: Admin,
-    provider: Annotated[InvoiceProvider, Depends(get_invoice_provider)],
-) -> Invoice:
-    """Consolidate one insurer/competence and issue the NFS-e."""
+@router.post("/invoices", response_model=ApprovalRead, status_code=202)
+async def issue_invoice(payload: InvoiceCreate, admin: Admin) -> ApprovalRequest:
+    """Consolidate one insurer/competence and enqueue NFS-e issuance.
+
+    Issuance is gated by the approvals queue (issue #30): the invoice is
+    created as ``pending_approval`` and the provider is called only when
+    the broker approves the returned approval request.
+    """
     async with tenant_session(admin.tenant_id) as session:
         amount = (
             await session.execute(
@@ -531,41 +557,25 @@ async def issue_invoice(
             insurer=payload.insurer,
             competence=payload.competence,
             amount_cents=int(amount),
-            status="failed",
+            status="pending_approval",
         )
         session.add(invoice)
+        # Invoice + approval commit together (no orphan pending invoice).
+        approval = build_approval(
+            admin.tenant_id,
+            "invoice_issue",
+            {
+                "invoice_id": str(invoice.id),
+                "insurer": payload.insurer,
+                "competence": payload.competence,
+                "amount_cents": int(amount),
+            },
+            admin.admin_id,
+        )
         try:
-            await session.flush()
+            return await add_approval(session, approval)
         except IntegrityError:
             raise _conflict("invoice already exists for this insurer/competence") from None
-        session.expunge(invoice)
-
-    try:
-        result = await provider.issue(
-            insurer=payload.insurer,
-            competence=payload.competence,
-            amount_cents=int(amount),
-        )
-        new_status, provider_id, detail = (
-            "issued",
-            result.provider_invoice_id,
-            result.detail,
-        )
-    except InvoiceError as exc:
-        new_status, provider_id, detail = "failed", None, str(exc)
-
-    async with tenant_session(admin.tenant_id) as session:
-        updated = await session.scalar(
-            select(Invoice).where(Invoice.id == invoice.id, Invoice.tenant_id == admin.tenant_id)
-        )
-        assert updated is not None
-        updated.status = new_status
-        updated.provider_invoice_id = provider_id
-        updated.detail = detail
-        await session.flush()
-        await session.refresh(updated)
-        session.expunge(updated)
-        return updated
 
 
 @router.get("/invoices", response_model=list[InvoiceRead])

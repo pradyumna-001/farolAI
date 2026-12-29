@@ -22,8 +22,12 @@ from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_admin
+from app.api.routes.admin import get_invoice_provider
+from app.api.routes.webhooks import get_channel
 from app.core.security import AdminContext
 from app.db.models import (
+    ApprovalAudit,
+    ApprovalRequest,
     ChannelInstance,
     Claim,
     Client,
@@ -36,6 +40,13 @@ from app.db.models import (
     Policy,
 )
 from app.db.session import tenant_session
+from app.schemas.approvals import (
+    ApprovalAuditRead,
+    ApprovalDetailRead,
+    ApprovalRead,
+    DecisionRequest,
+    NotifyStaleRead,
+)
 from app.schemas.claims import ClaimRead
 from app.schemas.clients import ClientRead
 from app.schemas.conversations import ConversationRead
@@ -53,6 +64,19 @@ from app.schemas.dashboard import (
 )
 from app.schemas.facts import FactRead
 from app.schemas.policies import PolicyRead
+from app.services.approvals import (
+    ApprovalConflict,
+    ApprovalExecutionError,
+    ApprovalExecutors,
+    ApprovalNotFound,
+    decide_approval,
+    enqueue_daily_report,
+    expire_stale_approvals,
+    notify_stale_approvals,
+    pending_count,
+)
+from app.services.channels import WhatsAppChannel
+from app.services.invoicing import InvoiceProvider
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -120,6 +144,7 @@ async def _llm_window(
 @router.get("/overview", response_model=OverviewRead)
 async def overview(admin: Admin, competence: Competence = None) -> OverviewRead:
     period = _competence(competence)
+    pending = await pending_count(admin.tenant_id)
     async with tenant_session(admin.tenant_id) as session:
         clients_total = await session.scalar(
             select(func.count(Client.id)).where(Client.tenant_id == admin.tenant_id)
@@ -159,6 +184,7 @@ async def overview(admin: Admin, competence: Competence = None) -> OverviewRead:
         commission_cents=int(commission_row[2]),
         divergences=divergences,
         invoices_by_status=invoices,
+        pending_approvals=pending,
         llm_calls_30d=llm_calls,
         llm_cost_cents_30d=llm_cost,
     )
@@ -353,12 +379,13 @@ async def clients(
     async with tenant_session(admin.tenant_id) as session:
         query = select(Client).where(Client.tenant_id == admin.tenant_id)
         if search:
-            pattern = f"%{search}%"
+            escaped = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            pattern = f"%{escaped}%"
             query = query.where(
                 or_(
-                    Client.name.ilike(pattern),
-                    Client.document.ilike(pattern),
-                    Client.email.ilike(pattern),
+                    Client.name.ilike(pattern, escape="\\"),
+                    Client.document.ilike(pattern, escape="\\"),
+                    Client.email.ilike(pattern, escape="\\"),
                 )
             )
         total = await session.scalar(select(func.count()).select_from(query.subquery()))
@@ -444,6 +471,7 @@ async def client_file(
 @router.get("/agent", response_model=AgentStatusRead)
 async def agent_status(admin: Admin, limit: Limit = 50) -> AgentStatusRead:
     now = datetime.now(UTC)
+    pending = await pending_count(admin.tenant_id)
     async with tenant_session(admin.tenant_id) as session:
         channels = list(
             await session.scalars(
@@ -505,6 +533,7 @@ async def agent_status(admin: Admin, limit: Limit = 50) -> AgentStatusRead:
     return AgentStatusRead(
         channels=[ChannelInstanceRead.model_validate(row) for row in channels],
         conversations_by_status=conversations,
+        pending_approvals=pending,
         llm_calls_24h=calls_24h,
         llm_cost_cents_24h=cost_24h,
         llm_calls_30d=calls_30d,
@@ -513,3 +542,151 @@ async def agent_status(admin: Admin, limit: Limit = 50) -> AgentStatusRead:
         last_llm_call_at=last_llm,
         recent_logs=logs[:limit],
     )
+
+
+# --- Approvals queue (issue #30) -------------------------------------------
+# NOTE: /approvals/daily-report and /approvals/notify-stale are declared
+# before /approvals/{approval_id} so the literal paths win routing.
+
+
+def _executors(
+    provider: Annotated[InvoiceProvider, Depends(get_invoice_provider)],
+    channel: Annotated[WhatsAppChannel, Depends(get_channel)],
+) -> ApprovalExecutors:
+    return ApprovalExecutors(invoice_provider=provider, channel=channel)
+
+
+Executors = Annotated[ApprovalExecutors, Depends(_executors)]
+
+
+@router.get("/approvals", response_model=Page[ApprovalRead])
+async def list_approvals(
+    admin: Admin,
+    status_filter: str | None = Query(
+        default=None, alias="status", pattern="^(pending|approved|rejected|expired)$"
+    ),
+    kind: str | None = Query(
+        default=None, pattern="^(invoice_issue|claim_escalation|daily_report)$"
+    ),
+    limit: Limit = 50,
+    offset: Offset = 0,
+) -> Page[ApprovalRead]:
+    await expire_stale_approvals(admin.tenant_id)
+    async with tenant_session(admin.tenant_id) as session:
+        query = select(ApprovalRequest).where(ApprovalRequest.tenant_id == admin.tenant_id)
+        if status_filter is not None:
+            query = query.where(ApprovalRequest.status == status_filter)
+        if kind is not None:
+            query = query.where(ApprovalRequest.kind == kind)
+        total = await session.scalar(select(func.count()).select_from(query.subquery()))
+        rows = list(
+            await session.scalars(
+                query.order_by(ApprovalRequest.created_at.desc(), ApprovalRequest.id)
+                .limit(limit)
+                .offset(offset)
+            )
+        )
+    return Page(
+        items=[ApprovalRead.model_validate(row) for row in rows],
+        total=int(total or 0),
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post(
+    "/approvals/daily-report",
+    response_model=ApprovalRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_daily_report_approval(admin: Admin) -> ApprovalRequest:
+    """Enqueue today's daily report for broker approval before sending."""
+    return await enqueue_daily_report(admin.tenant_id, admin.admin_id)
+
+
+@router.post("/approvals/notify-stale", response_model=NotifyStaleRead)
+async def notify_stale(
+    admin: Admin,
+    channel: Annotated[WhatsAppChannel, Depends(get_channel)],
+) -> NotifyStaleRead:
+    """Sweep: WhatsApp-notify the broker about long-waiting approvals."""
+    try:
+        notified = await notify_stale_approvals(admin.tenant_id, channel)
+    except ApprovalExecutionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from None
+    return NotifyStaleRead(notified=notified)
+
+
+@router.get("/approvals/{approval_id}", response_model=ApprovalDetailRead)
+async def get_approval(approval_id: uuid.UUID, admin: Admin) -> ApprovalDetailRead:
+    await expire_stale_approvals(admin.tenant_id)
+    async with tenant_session(admin.tenant_id) as session:
+        approval = await session.scalar(
+            select(ApprovalRequest).where(
+                ApprovalRequest.id == approval_id,
+                ApprovalRequest.tenant_id == admin.tenant_id,
+            )
+        )
+        if approval is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="approval not found")
+        audit = list(
+            await session.scalars(
+                select(ApprovalAudit)
+                .where(
+                    ApprovalAudit.tenant_id == admin.tenant_id,
+                    ApprovalAudit.approval_id == approval_id,
+                )
+                .order_by(ApprovalAudit.seq)
+            )
+        )
+    return ApprovalDetailRead(
+        **ApprovalRead.model_validate(approval).model_dump(),
+        audit=[ApprovalAuditRead.model_validate(row) for row in audit],
+    )
+
+
+async def _decide(
+    approval_id: uuid.UUID,
+    payload: DecisionRequest,
+    admin: Admin,
+    executors: ApprovalExecutors,
+    *,
+    approve: bool,
+) -> ApprovalRequest:
+    try:
+        return await decide_approval(
+            admin.tenant_id,
+            approval_id,
+            admin.admin_id,
+            approve=approve,
+            note=payload.note,
+            executors=executors,
+        )
+    except ApprovalNotFound:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="approval not found"
+        ) from None
+    except ApprovalConflict as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
+
+
+@router.post("/approvals/{approval_id}/approve", response_model=ApprovalRead)
+async def approve_approval(
+    approval_id: uuid.UUID,
+    payload: DecisionRequest,
+    admin: Admin,
+    executors: Executors,
+) -> ApprovalRequest:
+    return await _decide(approval_id, payload, admin, executors, approve=True)
+
+
+@router.post("/approvals/{approval_id}/reject", response_model=ApprovalRead)
+async def reject_approval(
+    approval_id: uuid.UUID,
+    payload: DecisionRequest,
+    admin: Admin,
+    executors: Executors,
+) -> ApprovalRequest:
+    return await _decide(approval_id, payload, admin, executors, approve=False)

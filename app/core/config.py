@@ -55,6 +55,13 @@ class Settings(BaseSettings):
     focus_nfe_base_url: str = "https://homologacao.focusnfe.com.br"
     focus_nfe_token: str = ""
     invoice_taker_document: str = ""
+    # Approvals queue (issue #30). A pending approval expires after this
+    # many hours and never executes; the broker is WhatsApp-notified once
+    # it has waited beyond the notify threshold. Empty notify number means
+    # notifications/reports fail visibly instead of pretending to send.
+    approval_expiry_hours: int = 72
+    approval_notify_after_hours: int = 4
+    approval_notify_whatsapp_number: str = ""
 
     @model_validator(mode="after")
     def _reject_local_secret_outside_local(self) -> Self:
