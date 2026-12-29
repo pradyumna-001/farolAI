@@ -1,6 +1,6 @@
 # Current state
 
-Foundation (F0) + tenancy (F1) + channel/orchestrator (F2) + claims (F3) + onboarding/renewal (F4/F5) + commissions (F6) + memory/docs (F7) slices. What exists today, verified by
+Foundation (F0) + tenancy (F1) + channel/orchestrator (F2) + claims (F3) + onboarding/renewal (F4/F5) + commissions (F6) + memory/docs (F7) + dashboard read API (F9) slices. What exists today, verified by
 tests:
 
 - `app/` package: `agents/`, `api/routes/`, `core/`, `db/`, `graph/`,
@@ -121,6 +121,15 @@ tests:
   ADR-003 parser — all proven by unit tests against a labeled
   synthetic fixture. No real portal login yet: no test/sandbox
   account exists, and no real credential is stored.
+
+- Dashboard read API (`/dashboard/*`, issue #29): home KPIs, commissions
+  by insurer with divergence rows (unmatched policy / nonpositive
+  commission / premium mismatch), active/escalated claims, clients list
+  with counts, client file (policies, claims, conversations, memory
+  facts), agent status with recent logs derived from persisted events.
+  Tenant-scoped via JWT + RLS; integration tests on real PostgreSQL prove
+  brokerage B sees none of A's rows and A's client file answers 404 to B.
+  Contract for the frontend repository: `docs/dashboard-api.md`.
 
 What does not exist yet: real-channel proof on a WhatsApp test
 number, one real insurer portal CSV consolidated, one real Focus
