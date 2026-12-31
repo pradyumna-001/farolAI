@@ -137,3 +137,120 @@ commissions still 422). `POST /admin/claims/{id}/escalate` enqueues a
 claim-escalation approval (202); approval sets the claim `escalated` and
 hands the conversation to a human. The automatic severe-claim safety
 escalation in the claims graph remains immediate and is not gated.
+
+## Settings and integrations
+
+### `GET /dashboard/settings`
+
+Brokerage profile, integration state, team and audit-retention policy.
+Integration entries report configured state only — secret values are
+never serialized, only whether credentials are present.
+
+- `whatsapp`: `configured` when an active channel instance exists and
+  the Evolution API key is set; `credentials_configured` mirrors the key
+  alone. `detail` is the most recent active instance (or the most
+  recent instance at all, or `null`): `provider`, `instance_name`,
+  `phone_number`, `is_active`.
+- `invoice_provider`: `configured`/`credentials_configured` when the
+  Focus NFe token is set. `detail`: `provider: "focus_nfe"`,
+  `environment` (`sandbox` when the base URL is the homologation host,
+  else `production`), `taker_document_configured`.
+- `llm`: `configured` when API key and model are set;
+  `credentials_configured` mirrors the key alone. `detail.model` is the
+  configured model name or `null`.
+- `insurer_portals`: always `configured: false`,
+  `credentials_configured: false`, `detail: {"stored_credentials": 0}`.
+  ADR-004 is a spike and there is no persisted credential store yet; the
+  screen must not imply stored portal credentials exist.
+
+`team` lists the tenant's admins (`id`, `email`, `is_active`,
+`created_at`) — password hashes are never exposed. `retention` is
+`{years, note}`: the declared audit-retention policy
+(`AUDIT_RETENTION_YEARS`, default 5) with an end-user note in pt-BR. It
+is a policy statement only: no deletion or legal-hold job enforces it
+yet (issue #40).
+
+Fixture example (seeded tenant in
+`tests/integration/test_settings_audit.py`, sentinel credentials in env,
+ids/timestamps abbreviated):
+
+```json
+{
+  "tenant": {"id": "<uuid>", "name": "Brokerage A", "slug": "brokerage-a",
+             "created_at": "<iso8601>", "updated_at": "<iso8601>"},
+  "integrations": [
+    {"key": "whatsapp", "configured": true, "credentials_configured": true,
+     "detail": {"provider": "evolution", "instance_name": "settings-a",
+                "phone_number": "5511999991111", "is_active": true}},
+    {"key": "invoice_provider", "configured": true,
+     "credentials_configured": true,
+     "detail": {"provider": "focus_nfe", "environment": "sandbox",
+                "taker_document_configured": true}},
+    {"key": "llm", "configured": true, "credentials_configured": true,
+     "detail": {"model": "fixture-model-x"}},
+    {"key": "insurer_portals", "configured": false,
+     "credentials_configured": false, "detail": {"stored_credentials": 0}}
+  ],
+  "team": [{"id": "<uuid>", "email": "admin@brokerage-a.example",
+            "is_active": true, "created_at": "<iso8601>"}],
+  "retention": {"years": 5, "note": "Registros de auditoria mantidos por 5 anos; trilha append-only (somente inclusão, sem edição ou exclusão pela aplicação)."}
+}
+```
+
+### `PATCH /dashboard/settings/profile`
+
+Body `{"name": "..."}` renames the brokerage: the name is trimmed and
+must have 1–200 characters after trimming (422 otherwise). The slug is
+immutable. Answers the tenant object and writes a
+`tenant_profile_updated` audit event (`entity_type: "tenant"`, detail
+with `name` and `previous_name`).
+
+## Audit trail and regulatory export
+
+### `GET /dashboard/audit?action=&entity_type=&actor_type=&date_from=&date_to=&limit=&offset=`
+
+Unified, append-only audit trail, newest first: approval decisions
+(normalized from `approval_audit` with `entity_type: "approval"`,
+`entity_id` the approval id, `entity_label` the approval kind,
+`actor_type` `human` when an admin acted, else `system`) unioned with
+`audit_events` (settings changes, exports, future dashboard actions).
+Response is `{items, total, limit, offset, retention}`; each item is
+`{id, at, actor_type, actor_id, actor_email, action, entity_type,
+entity_id, entity_label, detail}`. `actor_type` filter accepts `human`
+or `system`; unfiltered, `agent` rows from `audit_events` also appear.
+`date_from`/`date_to` are inclusive ISO 8601 bounds; naive values are
+read as UTC. `limit` 1–200, default 50.
+
+Fixture example (seeded 2020 rows in
+`tests/integration/test_settings_audit.py`, ids abbreviated):
+
+```json
+{
+  "items": [
+    {"id": "<uuid>", "at": "2020-01-02T10:00:00Z", "actor_type": "human",
+     "actor_id": "<uuid>", "actor_email": "admin@brokerage-a.example",
+     "action": "approved", "entity_type": "approval",
+     "entity_id": "<uuid>", "entity_label": "daily_report",
+     "detail": {"fixture": "approved"}}
+  ],
+  "total": 5, "limit": 50, "offset": 0,
+  "retention": {"years": 5, "note": "Registros de auditoria mantidos por 5 anos; trilha append-only (somente inclusão, sem edição ou exclusão pela aplicação)."}
+}
+```
+
+### `GET /dashboard/audit/export` (same filters, no limit/offset)
+
+`text/csv` attachment (`audit-export.csv`), newest first, capped at
+the 10,000 most recent matching rows; the
+`X-Audit-Export-Truncated` header is `true` when the cap cut rows. Columns: `at, actor_type,
+actor_email, action, entity_type, entity_id, entity_label, detail,
+row_hash`. `detail` is compact JSON with sorted keys. `row_hash` is
+the sha256 hex of the canonical fields — `at` (ISO 8601), `actor_type`,
+`actor_email`, `action`, `entity_type`, `entity_id`, `entity_label`,
+`detail` (compact JSON), empty string for nulls — joined by the unit
+separator U+001F and UTF-8 encoded, computed over raw values. Cells
+starting with `=`, `+`, `-` or `@` are prefixed with `'` against
+spreadsheet formula injection. The export itself is audited first
+(`action: "audit_exported"`, `entity_type: "audit_export"`, detail with
+the filters used), so the event is included in the file whenever the
+filters match it.
