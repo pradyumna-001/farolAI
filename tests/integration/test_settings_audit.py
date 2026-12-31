@@ -32,9 +32,9 @@ from tests.integration.conftest import Database, reset_app_engine
 from tests.integration.test_orchestrator import _admin_headers
 
 SENTINELS = {
-    "EVOLUTION_API_KEY": "sentinel-evolution-key-0001",
-    "FOCUS_NFE_TOKEN": "sentinel-focus-token-0002",
-    "LLM_API_KEY": "sentinel-llm-key-0003",
+    "EVOLUTION_API_KEY": "not-a-real-evolution-key",
+    "FOCUS_NFE_TOKEN": "not-a-real-focus-token",
+    "LLM_API_KEY": "not-a-real-llm-key",
     "LLM_MODEL": "fixture-model-x",
     "INVOICE_TAKER_DOCUMENT": "12345678000199",
 }
