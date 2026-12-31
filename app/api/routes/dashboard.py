@@ -17,15 +17,17 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import ColumnElement, func, or_, select
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import ColumnElement, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_admin
 from app.api.routes.admin import get_invoice_provider
 from app.api.routes.webhooks import get_channel
+from app.core.config import get_settings
 from app.core.security import AdminContext
 from app.db.models import (
+    AdminUser,
     ApprovalAudit,
     ApprovalRequest,
     ChannelInstance,
@@ -38,6 +40,7 @@ from app.db.models import (
     LlmCall,
     Message,
     Policy,
+    Tenant,
 )
 from app.db.session import tenant_session
 from app.schemas.approvals import (
@@ -64,6 +67,20 @@ from app.schemas.dashboard import (
 )
 from app.schemas.facts import FactRead
 from app.schemas.policies import PolicyRead
+from app.schemas.settings_audit import (
+    AuditItemRead,
+    AuditPageRead,
+    InsurerPortalsIntegrationDetail,
+    IntegrationRead,
+    InvoiceProviderIntegrationDetail,
+    LlmIntegrationDetail,
+    ProfileUpdateRequest,
+    RetentionRead,
+    SettingsRead,
+    TeamMemberRead,
+    TenantRead,
+    WhatsAppIntegrationDetail,
+)
 from app.services.approvals import (
     ApprovalConflict,
     ApprovalExecutionError,
@@ -74,6 +91,17 @@ from app.services.approvals import (
     expire_stale_approvals,
     notify_stale_approvals,
     pending_count,
+)
+from app.services.audit import (
+    EXPORT_ROW_CAP,
+    AuditFilters,
+    AuditRow,
+    audit_union,
+    record_audit_event,
+    render_audit_csv,
+    retention_note,
+    retention_years,
+    row_from_mapping,
 )
 from app.services.channels import WhatsAppChannel
 from app.services.invoicing import InvoiceProvider
@@ -690,3 +718,248 @@ async def reject_approval(
     executors: Executors,
 ) -> ApprovalRequest:
     return await _decide(approval_id, payload, admin, executors, approve=False)
+
+
+# --- Settings + audit trail ------------------------------------------------
+# Integration entries report configured state only; secret values from the
+# environment are never serialized, only whether they are present.
+
+
+def _retention() -> RetentionRead:
+    years = retention_years()
+    return RetentionRead(years=years, note=retention_note(years))
+
+
+@router.get("/settings", response_model=SettingsRead)
+async def dashboard_settings(admin: Admin) -> SettingsRead:
+    settings = get_settings()
+    async with tenant_session(admin.tenant_id) as session:
+        tenant = await session.scalar(select(Tenant).where(Tenant.id == admin.tenant_id))
+        if tenant is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="tenant not found")
+        # Prefer the most recent active instance; fall back to the most
+        # recent instance at all so the screen can show what exists.
+        instance = await session.scalar(
+            select(ChannelInstance)
+            .where(ChannelInstance.tenant_id == admin.tenant_id)
+            .order_by(
+                ChannelInstance.is_active.desc(),
+                ChannelInstance.created_at.desc(),
+                ChannelInstance.id.desc(),
+            )
+            .limit(1)
+        )
+        # Explicit columns only: the app role's grant on admin_users
+        # excludes password_hash, so the entity must not be selected.
+        team_rows = (
+            await session.execute(
+                select(
+                    AdminUser.id,
+                    AdminUser.email,
+                    AdminUser.is_active,
+                    AdminUser.created_at,
+                )
+                .where(AdminUser.tenant_id == admin.tenant_id)
+                .order_by(AdminUser.created_at, AdminUser.id)
+            )
+        ).all()
+
+    whatsapp_key = bool(settings.evolution_api_key.strip())
+    focus_token = bool(settings.focus_nfe_token.strip())
+    llm_key = bool(settings.llm_api_key.strip())
+    llm_model = settings.llm_model.strip() or None
+    integrations = [
+        IntegrationRead(
+            key="whatsapp",
+            configured=bool(instance is not None and instance.is_active and whatsapp_key),
+            credentials_configured=whatsapp_key,
+            detail=(
+                WhatsAppIntegrationDetail(
+                    provider=instance.provider,
+                    instance_name=instance.instance_name,
+                    phone_number=instance.phone_number,
+                    is_active=instance.is_active,
+                )
+                if instance is not None
+                else None
+            ),
+        ),
+        IntegrationRead(
+            key="invoice_provider",
+            configured=focus_token,
+            credentials_configured=focus_token,
+            detail=InvoiceProviderIntegrationDetail(
+                provider="focus_nfe",
+                environment=(
+                    "sandbox"
+                    if "homologacao" in settings.focus_nfe_base_url.lower()
+                    else "production"
+                ),
+                taker_document_configured=bool(settings.invoice_taker_document.strip()),
+            ),
+        ),
+        IntegrationRead(
+            key="llm",
+            configured=bool(llm_key and llm_model),
+            credentials_configured=llm_key,
+            detail=LlmIntegrationDetail(model=llm_model),
+        ),
+        # Insurer portals: ADR-004 is a spike and there is no persisted
+        # credential store yet, so this is honestly always unconfigured.
+        IntegrationRead(
+            key="insurer_portals",
+            configured=False,
+            credentials_configured=False,
+            detail=InsurerPortalsIntegrationDetail(stored_credentials=0),
+        ),
+    ]
+    return SettingsRead(
+        tenant=TenantRead.model_validate(tenant),
+        integrations=integrations,
+        team=[
+            TeamMemberRead(
+                id=row.id, email=row.email, is_active=row.is_active, created_at=row.created_at
+            )
+            for row in team_rows
+        ],
+        retention=_retention(),
+    )
+
+
+@router.patch("/settings/profile", response_model=TenantRead)
+async def update_profile(payload: ProfileUpdateRequest, admin: Admin) -> TenantRead:
+    """Rename the brokerage. The slug is immutable; the change is audited."""
+    async with tenant_session(admin.tenant_id) as session:
+        tenant = await session.scalar(select(Tenant).where(Tenant.id == admin.tenant_id))
+        if tenant is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="tenant not found")
+        previous_name = tenant.name
+        # Raw UPDATE of name/updated_at only: the app role holds a
+        # column-level UPDATE grant on tenants and nothing more.
+        row = (
+            await session.execute(
+                text(
+                    "UPDATE tenants SET name = :name, updated_at = now() "
+                    "WHERE id = :id "
+                    "RETURNING id, name, slug, created_at, updated_at"
+                ),
+                {"name": payload.name, "id": admin.tenant_id},
+            )
+        ).one()
+        await record_audit_event(
+            session,
+            tenant_id=admin.tenant_id,
+            actor_id=admin.admin_id,
+            actor_type="human",
+            action="tenant_profile_updated",
+            entity_type="tenant",
+            entity_id=admin.tenant_id,
+            entity_label=payload.name,
+            detail={"name": payload.name, "previous_name": previous_name},
+        )
+    return TenantRead(
+        id=row.id,
+        name=row.name,
+        slug=row.slug,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _audit_item(row: AuditRow) -> AuditItemRead:
+    return AuditItemRead(
+        id=row.id,
+        at=row.at,
+        actor_type=row.actor_type,
+        actor_id=row.actor_id,
+        actor_email=row.actor_email,
+        action=row.action,
+        entity_type=row.entity_type,
+        entity_id=row.entity_id,
+        entity_label=row.entity_label,
+        detail=row.detail,
+    )
+
+
+@router.get("/audit", response_model=AuditPageRead)
+async def list_audit(
+    admin: Admin,
+    action: str | None = Query(default=None, max_length=60),
+    entity_type: str | None = Query(default=None, max_length=40),
+    actor_type: str | None = Query(default=None, pattern="^(human|system)$"),
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    limit: Limit = 50,
+    offset: Offset = 0,
+) -> AuditPageRead:
+    """Unified audit trail (approval_audit + audit_events), newest first.
+
+    ``date_from``/``date_to`` are inclusive ISO 8601 bounds; naive values
+    are read as UTC.
+    """
+    filters = AuditFilters(
+        action=action,
+        entity_type=entity_type,
+        actor_type=actor_type,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    async with tenant_session(admin.tenant_id) as session:
+        query = audit_union(admin.tenant_id, filters)
+        total = await session.scalar(select(func.count()).select_from(query.subquery()))
+        rows = (await session.execute(query.limit(limit).offset(offset))).all()
+    return AuditPageRead(
+        items=[_audit_item(row_from_mapping(row)) for row in rows],
+        total=int(total or 0),
+        limit=limit,
+        offset=offset,
+        retention=_retention(),
+    )
+
+
+@router.get("/audit/export")
+async def export_audit(
+    admin: Admin,
+    action: str | None = Query(default=None, max_length=60),
+    entity_type: str | None = Query(default=None, max_length=40),
+    actor_type: str | None = Query(default=None, pattern="^(human|system)$"),
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+) -> Response:
+    """CSV export of the filtered trail, newest first, capped rows.
+
+    The export itself is audited before the file is generated, so the
+    ``audit_exported`` event is part of the export whenever the filters
+    match it.
+    """
+    filters = AuditFilters(
+        action=action,
+        entity_type=entity_type,
+        actor_type=actor_type,
+        date_from=date_from,
+        date_to=date_to,
+    )
+    async with tenant_session(admin.tenant_id) as session:
+        await record_audit_event(
+            session,
+            tenant_id=admin.tenant_id,
+            actor_id=admin.admin_id,
+            actor_type="human",
+            action="audit_exported",
+            entity_type="audit_export",
+            detail={"filters": filters.as_detail()},
+        )
+        # One extra row tells us whether the cap truncated the export;
+        # that fact rides in a header, never silently dropped.
+        rows = (
+            await session.execute(audit_union(admin.tenant_id, filters).limit(EXPORT_ROW_CAP + 1))
+        ).all()
+    truncated = len(rows) > EXPORT_ROW_CAP
+    return Response(
+        content=render_audit_csv([row_from_mapping(row) for row in rows[:EXPORT_ROW_CAP]]),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": 'attachment; filename="audit-export.csv"',
+            "X-Audit-Export-Truncated": "true" if truncated else "false",
+        },
+    )

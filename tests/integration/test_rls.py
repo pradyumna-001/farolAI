@@ -67,6 +67,7 @@ def test_migrations_from_scratch_force_rls_and_safe_app_role(
                     "admin_users",
                     "approval_audit",
                     "approval_requests",
+                    "audit_events",
                     "channel_instances",
                     "claims",
                     "client_facts",

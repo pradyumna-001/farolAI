@@ -148,6 +148,22 @@ tests:
   the automatic severe-claim safety escalation stays immediate and
   ungated, and real Focus/WhatsApp delivery is still owed.
 
+- Settings + audit trail (dashboard screens): `GET /dashboard/settings`
+  (tenant profile, integration configured-state for WhatsApp / Focus
+  NFe / LLM / insurer portals, team, retention policy),
+  `PATCH /dashboard/settings/profile` (rename, slug immutable, audited)
+  and `GET /dashboard/audit` + `GET /dashboard/audit/export` (unified
+  append-only trail: `approval_audit` union `audit_events`, filters,
+  CSV export with per-row sha256 and formula-injection guard, the
+  export itself audited). Secret values are never serialized, only
+  configured state; insurer portals honestly report unconfigured
+  (ADR-004 spike, no persisted credential store). `audit_events` is
+  SELECT+INSERT only for the app role; `tenants` rename and
+  `admin_users` team reads are column-level grants (`password_hash`
+  unreachable). Retention (`AUDIT_RETENTION_YEARS`, default 5) is a
+  declared policy note only — no deletion/legal-hold job enforces it
+  yet (issue #40). Contract: `docs/dashboard-api.md`.
+
 What does not exist yet: real-channel proof on a WhatsApp test
 number, one real insurer portal CSV consolidated, one real Focus
 sandbox NFS-e, CI workflows (GitHub App permission), frontend.

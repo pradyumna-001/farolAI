@@ -15,7 +15,7 @@ never needs the migration DSN.
 from functools import lru_cache
 from typing import Literal, Self
 
-from pydantic import PostgresDsn, RedisDsn, model_validator
+from pydantic import Field, PostgresDsn, RedisDsn, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LOCAL_JWT_SECRET = "local-dev-only-jwt-secret-change-me-0123456789"
@@ -62,6 +62,10 @@ class Settings(BaseSettings):
     approval_expiry_hours: int = 72
     approval_notify_after_hours: int = 4
     approval_notify_whatsapp_number: str = ""
+    # Audit trail retention policy, in years, surfaced on the settings
+    # and audit endpoints. This is a declared policy only: no deletion
+    # or legal-hold job enforces it yet (issue #40).
+    audit_retention_years: int = Field(default=5, ge=1, le=100)
 
     @model_validator(mode="after")
     def _reject_local_secret_outside_local(self) -> Self:
