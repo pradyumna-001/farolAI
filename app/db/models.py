@@ -653,3 +653,53 @@ class ApprovalAudit(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class AuditEvent(Base):
+    """One append-only audit event outside the approvals queue.
+
+    Settings changes, audit exports and future dashboard actions land
+    here; approval decisions keep their own ``approval_audit`` trail and
+    the audit API unions both. The application role holds only SELECT
+    and INSERT on this table (migration 0013), so rows cannot be edited
+    or deleted through the application. Retention is a declared policy
+    (``AUDIT_RETENTION_YEARS``); no deletion/legal-hold job enforces it
+    yet (issue #40).
+    """
+
+    __tablename__ = "audit_events"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_audit_events_tenant_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "actor_id"],
+            ["admin_users.tenant_id", "admin_users.id"],
+            ondelete="SET NULL (actor_id)",
+            name="fk_audit_events_actor_same_tenant",
+        ),
+        CheckConstraint(
+            "actor_type IN ('human', 'system', 'agent')",
+            name="ck_audit_events_actor_type",
+        ),
+        Index("ix_audit_events_tenant_id", "tenant_id"),
+        Index("ix_audit_events_tenant_created", "tenant_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    # Monotonic insertion order, same rationale as approval_audit.seq.
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(always=True), nullable=False)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    # Null actor means the system, not a person.
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    actor_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    action: Mapped[str] = mapped_column(String(60), nullable=False)
+    entity_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    entity_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    entity_label: Mapped[str | None] = mapped_column(String(120))
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
